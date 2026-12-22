@@ -1,0 +1,78 @@
+// Start: node --test
+const test = require('node:test'), A = require('node:assert/strict'), C = require('./core.js');
+const hex = h => new DataView(Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16))).buffer);
+const night = (d, bed, wake, awake = 20) => { const s = C.dms(d) + bed * C.MIN, t = wake - bed; return { d, s, e: s + t * C.MIN, asleep: t - awake, awake, lat: 10, classic: false, nap: false, st: [['W', 0, awake], ['L', awake, t - awake - 170], ['D', t - 170, 70], ['R', t - 100, 100]] }; };
+const seq = (n, f) => Array.from({ length: n }, (_, i) => f(C.addDays('2026-11-02', i), i));
+
+test('Waage: echte Mitschnitte', () => {
+  A.equal(C.parseScale(0x181D, hex('229e43e507040b101301')).kg, 86.55);
+  const v2 = C.parseScale(0x181B, hex('0226b20705040f0201ac018642')); A.equal(v2.kg, 85.15); A.equal(v2.ohm, 428); A.ok(v2.stable);
+  A.equal(C.parseScale(0x181B, hex('0204b207010112101a0000a852')).stable, false);
+  A.ok(C.parseScale(0x181D, hex('a22044b20701010a1a15')).gone);
+  A.equal(C.parseScale(0x181D, hex('30a843e507040b101301')).kg, 86.6);
+  A.equal(C.parseScale(0x181B, hex('0282b20705040f020100000000')), null);
+});
+const S1 = (a, z, extra = {}) => ({ sleep: { type: 'STAGES', interval: { startTime: a, endTime: z, startUtcOffset: '3600s', endUtcOffset: '3600s' }, metadata: { mainSleep: true }, summary: { minutesAsleep: '400', minutesAwake: '35', minutesToFallAsleep: '12' }, stages: [{ type: 'LIGHT', startTime: a, endTime: z }, { type: 'DEEP', startTime: a, endTime: z }], ...extra } });
+test('Schlaf: Ortszeit, Aufwachdatum, Doppelte, Nickerchen', () => {
+  const dup = S1('2026-12-20T22:35:00Z', '2026-12-21T06:00:00Z', { type: 'CLASSIC', stages: [], metadata: {} });
+  const nap = S1('2026-12-21T13:00:00Z', '2026-12-21T13:40:00Z', { type: 'CLASSIC', stages: [], metadata: { nap: true }, summary: { minutesAsleep: '35' } });
+  const r = C.fromSleep([dup, S1('2026-12-20T22:30:00Z', '2026-12-21T05:45:00Z'), nap]);
+  A.equal(r.length, 2); A.equal(r[0].d, '2026-12-21'); A.equal(C.clock(C.rel(r[0], r[0].s)), '23:30'); A.equal(r[0].lat, 12); A.equal(r[0].nap, false); A.equal(r[1].nap, true);
+  A.deepEqual(C.fromSleep([{}, { sleep: {} }]), []); A.deepEqual(C.fromSleep(undefined), []);
+});
+test('Tageswerte und Summen', () => {
+  const d = {}; C.fromDaily('daily-resting-heart-rate', [{ dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 3 }, beatsPerMinute: '58' } }], d);
+  C.fromRoll('steps', [{ civilStartTime: { date: { year: 2026, month: 12, day: 3 } }, steps: { countSum: '9123' } }], d);
+  C.fromRoll('distance', [{ civilStartTime: { date: { year: 2026, month: 12, day: 3 } }, distance: { millimetersSum: '6400000' } }], d);
+  C.fromDaily('daily-sleep-temperature-derivations', [{ dailySleepTemperatureDerivations: { date: { year: 2026, month: 12, day: 3 }, nightlyTemperatureCelsius: 34.1, baselineTemperatureCelsius: 33.5 } }], d);
+  A.deepEqual(d, { '2026-12-03': { rhr: 58, steps: 9123, km: 6.4, temp: 0.6 } });
+});
+test('Gewicht: Umrechnung, Fettwert, kein doppelter Eintrag', () => {
+  const st = { physicalTime: '2026-12-03T06:00:00Z', utcOffset: '3600s' }, w = C.fromWeight([{ weight: { weightGrams: 78400, sampleTime: st } }], [{ bodyFat: { percentage: 19.5, sampleTime: st } }]);
+  A.equal(w[0].kg, 78.4); A.equal(w[0].fat, 19.5);
+  const S = C.empty(); S.weight.push({ id: 'b1', t: w[0].t + 60000, kg: 78.45, src: 'ble' }); C.merge(S, { weight: w }); C.merge(S, { weight: w }); A.equal(S.weight.length, 1);
+});
+test('Zusammenführen ersetzt neue Nächte und behält alte', () => {
+  const S = C.empty(); S.nights = seq(5, d => night(d, -30, 420)); C.merge(S, { nights: [night('2026-11-05', -10, 420), night('2026-11-06', 0, 420)] });
+  A.equal(S.nights.length, 5); A.equal(C.rel(S.nights[3], S.nights[3].s), -10); C.merge(S, { nights: [] }); A.equal(S.nights.length, 5);
+});
+test('Punkte: gute Nacht schlägt kurze', () => {
+  const S = C.empty(); S.nights = seq(10, d => night(d, -60, 440)); const g = C.score(S, S.nights[9]).total; A.ok(g >= 95, String(g));
+  S.nights[9] = night(S.nights[9].d, 120, 440); const b = C.score(S, S.nights[9]).total; A.ok(b < g - 25, `${b}`); A.match(C.headline(S, S.nights[9]), /zu kurz|innere Uhr/);
+});
+test('Befunde: Schlafmangel, schwankende Zeit, Belastung', () => {
+  const S = C.empty(); S.nights = seq(20, (d, i) => night(d, i % 2 ? -60 : 90, 420)); S.nights.forEach(n => { S.days[n.d] = { rhr: 56, hrv: 50, temp: 0 }; });
+  const n = S.nights[19]; let t = C.findings(S, n).map(f => f.title).join('|'); A.match(t, /Dir fehlen im Schnitt/); A.match(t, /Bettzeit schwankt/); A.doesNotMatch(t, /arbeitet/);
+  S.days[n.d] = { rhr: 64, hrv: 33, temp: 0.7, spo2: 90 }; t = C.findings(S, n); A.match(t[0].title, /arbeitet/); A.ok(t.some(f => /Sauerstoff/.test(f.title)));
+});
+test('Eine einzige Nacht genügt für einen Bericht', () => { const S = C.empty(); S.nights = [night('2026-11-02', -60, 440)]; A.ok(C.findings(S, S.nights[0]).length); A.ok(C.tonight(S)); A.equal(C.patterns(S).best, null); });
+test('Plan verschiebt höchstens 30 Minuten', () => { const S = C.empty(); S.nights = seq(10, d => night(d, 120, 540)); const p = C.tonight(S); A.ok(p.stepped); A.equal(p.bed, 90); });
+test('Muster braucht je drei Nächte', () => {
+  const S = C.empty(); S.nights = seq(16, (d, i) => night(d, (i % 2 ? 60 : -60) + i % 3 * 4, 420)); S.nights.forEach((n, i) => { S.ans[n.d] = { alkohol: i % 2 }; });
+  const p = C.patterns(S).list.find(x => x.name === 'Alkohol'); A.equal(p.level, 2); A.ok(p.sc < 0); A.equal(p.top.find(x => x.o === 'asleep').good, false);
+  S.nights.forEach((n, i) => { S.ans[n.d] = { alkohol: i === 1 ? 1 : 0 }; }); A.ok(!C.patterns(S).list.some(x => x.name === 'Alkohol')); A.ok(C.patterns(S).open.some(x => x.name === 'Alkohol'));
+});
+test('Innere Uhr: Ausnahme verstellt kaum, Gewöhnung dauert', () => {
+  const S = C.empty(); S.nights = seq(20, d => night(d, -60, 420)); let c = C.calib(S); A.ok(c.set); A.equal(c.pct, 100); A.equal(C.clock(c.a), '23:00');
+  const late = night(S.nights[19].d, 150, 330); S.nights[19] = late; c = C.calib(S);           // 02:30 bis 05:30
+  A.ok(Math.abs(C.rhythm(S).next - 180) < 20); A.equal(c.set, false); A.ok(c.last.cover < 0.4); A.match(C.findings(S, late).map(f => f.title).join(), /Spät ins Bett, zu früh raus/);
+  const T = C.empty(); T.nights = seq(40, (d, i) => i < 20 ? night(d, -60, 420) : night(d, 60, 540)); const H = C.rhythm(T);
+  A.equal(H[20].ok, false); A.equal(H[22].ok, false); A.equal(H[30].ok, true); A.ok(H.next > 290); T.nights.length = 23; A.match(C.findings(T, T.nights[22]).map(f => f.title).join(), /noch nicht eingependelt/);
+});
+test('Schlafzyklen', () => {
+  const n = night('2026-11-02', 0, 400); n.st = [['W', 0, 10], ['L', 10, 40], ['D', 50, 30], ['R', 80, 10], ['L', 90, 5], ['R', 95, 5], ['L', 100, 60], ['R', 160, 30], ['L', 190, 40]];
+  A.deepEqual(C.cycles(n).map(c => [c.a, c.z]), [[10, 100], [100, 190]]); n.classic = true; A.deepEqual(C.cycles(n), []);
+});
+test('Fragen richten sich nach der letzten Nacht', () => {
+  const S = C.empty(); S.nights = seq(8, d => night(d, -60, 420)); const n = S.nights[7]; n.lat = 45; const d = C.addDays(n.d, 1), a = C.ask(S, 'abend', d);
+  A.equal(a.now[0].q.k, 'wake'); A.ok(['gedanken', 'koffein'].every(k => a.now.some(x => x.q.k === k && /Einschlafen/.test(x.why)))); A.equal(a.now.length, 5); A.equal(C.ask(C.empty(), 'morgen', d).now[0].q.k, 'feel');
+  S.ans[d] = { wake: '05:30' }; const p = C.tonight(S); A.equal(p.wake, 330); A.ok(p.own);
+});
+test('Sicherung: Rundlauf und Müll', () => {
+  const S = C.demo(Date.UTC(2026, 11, 22, 21)); const c = C.clean(JSON.parse(JSON.stringify(S))); A.deepEqual(c.nights, S.nights); A.deepEqual(c.ans, S.ans); A.throws(() => C.clean({ a: 1 }));
+  const x = C.clean({ nights: [{ d: '<b>', s: 1, e: 2, asleep: 1 }], weight: [{ id: '"><img>', t: 1, kg: 70 }], goals: { sleep: 'x' }, ans: { '2026-01-01': { stress: 9, temp: 2, wake: '<b>' } } }); A.deepEqual(x.ans, { '2026-01-01': { temp: 2 } }); A.equal(x.nights.length, 0); A.equal(x.weight[0].id, 'img'); A.equal(x.goals.sleep, 480);
+});
+test('Beispieldaten sind plausibel', () => {
+  const S = C.demo(Date.UTC(2026, 11, 22, 21)); A.equal(S.nights.length, 45);
+  S.nights.forEach(n => { A.ok(n.asleep > 240 && n.asleep < 660); A.equal(Math.round(C.sum(n.st.map(s => s[2]))), Math.round((n.e - n.s) / C.MIN)); const s = C.score(S, n).total; A.ok(s >= 0 && s <= 100); });
+});
