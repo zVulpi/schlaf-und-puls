@@ -1,5 +1,5 @@
 /* Datenquellen: Google Health API (Fitbit) und Bluetooth (Waage, Live-Puls).
-   Alles läuft im Browser. Das Zugriffstoken gilt eine Stunde und liegt nur im Tab-Speicher. */
+   Alles läuft im Browser. Das Zugriffstoken gilt eine Stunde und liegt wie die Daten nur auf diesem Gerät. */
 (function () {
   'use strict';
   const C = window.Core, API = 'https://health.googleapis.com/v4/users/me/dataTypes/';
@@ -7,10 +7,26 @@
   const redirect = () => location.origin + location.pathname.replace(/index\.html$/, '');
   const ses = { get: k => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* gesperrt */ } } };
 
+  const loc = { get: k => { try { return localStorage.getItem('schlafpuls-' + k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem('schlafpuls-' + k) : localStorage.setItem('schlafpuls-' + k, v); } catch { /* gesperrt */ } } };
+  const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const keep = q => { loc.set('tok', q.get('access_token')); loc.set('exp', String(Date.now() + (+q.get('expires_in') || 3600) * 1000 - 60000)); };
+
   function login(clientId) {
-    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    const state = rnd();
     ses.set('state', state);
     location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', state }));
+  }
+  /* Anmeldung ohne Seitenwechsel erneuern, in einem unsichtbaren Rahmen. Klappt nur, wenn du bei Google angemeldet bist und schon zugestimmt hast. */
+  let quiet = null;
+  function silent(clientId) {
+    return quiet = quiet || new Promise(done => {
+      const state = rnd(), f = document.createElement('iframe'); f.hidden = true; f.setAttribute('aria-hidden', 'true');
+      const end = ok => { removeEventListener('message', got); clearTimeout(t); f.remove(); quiet = null; done(ok); };
+      const got = e => { if (e.source !== f.contentWindow || e.origin !== location.origin || typeof e.data !== 'string') return; const q = new URLSearchParams(e.data.slice(1)); if (q.get('state') !== state) return; if (q.get('access_token')) { keep(q); end(true); } else end(false); };
+      const t = setTimeout(end, 7000, false); addEventListener('message', got);
+      f.src = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', prompt: 'none', state });
+      document.body.append(f);
+    });
   }
   /* Rückkehr von Google auswerten. Liefert null, {ok} oder {error}. */
   function handleReturn() {
@@ -18,12 +34,12 @@
     const want = ses.get('state'); ses.set('state', null); history.replaceState(null, '', location.pathname);
     if (!want || q.get('state') !== want) return { error: 'Die Anmeldung konnte nicht zugeordnet werden. Bitte noch einmal starten.' };
     if (q.get('error')) return { error: q.get('error') === 'access_denied' ? 'Google hat den Zugriff nicht freigegeben. Entweder hast du abgebrochen, oder deine Adresse fehlt unter „Testnutzer“.' : 'Google meldet: ' + q.get('error') };
-    ses.set('tok', q.get('access_token')); ses.set('exp', String(Date.now() + (+q.get('expires_in') || 3600) * 1000 - 60000));
+    keep(q);
     const got = (q.get('scope') || '').split(' '), miss = SCOPES.filter(s => !got.includes(s));
     return { ok: true, missing: miss.length };
   }
-  const token = () => (+ses.get('exp') > Date.now() ? ses.get('tok') : null);
-  const logout = () => { ses.set('tok', null); ses.set('exp', null); };
+  const token = () => (+loc.get('exp') > Date.now() ? loc.get('tok') : null);
+  const logout = () => { loc.set('tok', null); loc.set('exp', null); };
 
   async function call(path, body) {
     const r = await fetch(API + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
@@ -37,6 +53,13 @@
   const civil = k => { const [year, month, day] = k.split('-').map(Number); return { date: { year, month, day } }; };
   const daily = (type, from, to, size) => pages('rollupDataPoints', t => call(type + '/dataPoints:dailyRollUp', { range: { start: civil(from), end: civil(to) }, windowSizeDays: 1, pageSize: size, ...(t ? { pageToken: t } : {}) }));
   const roll = (type, days, win) => { const end = new Date(), start = new Date(end); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - days + 1); return pages('rollupDataPoints', t => call(type + '/dataPoints:rollUp', { range: { startTime: start.toISOString(), endTime: end.toISOString() }, windowSize: win, pageSize: 10000, ...(t ? { pageToken: t } : {}) })); };
+
+  /* Nur das Neueste: Puls je Minute der letzten drei Stunden und die Schritte von heute */
+  async function live() {
+    const end = new Date(), today = C.dkey(C.toLocal(+end)), days = {};
+    const [h] = await Promise.all([call('heart-rate/dataPoints:rollUp', { range: { startTime: new Date(end - 3 * 3600000).toISOString(), endTime: end.toISOString() }, windowSize: '60s', pageSize: 200 }), daily('steps', today, C.addDays(today, 1), 90).then(p => C.fromRoll('steps', p, days)).catch(() => {})]);
+    return { hr: C.fromHr(h.rollupDataPoints), days };
+  }
 
   /* Holt alles. Fällt ein Datentyp aus, kommen die übrigen trotzdem an. */
   async function sync(days) {
@@ -83,5 +106,5 @@
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; onBpm(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1)); });
     await ch.startNotifications(); return () => dev.gatt.disconnect();
   }
-  window.Sources = { SCOPES, login, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
+  window.Sources = { SCOPES, login, silent, live, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
 })();

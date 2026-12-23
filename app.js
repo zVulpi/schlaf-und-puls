@@ -1,5 +1,7 @@
 (function () {
   'use strict';
+  // Rückkehr der stillen Anmeldung: Ergebnis an die App melden, sonst nichts tun
+  if (window !== parent && /[#&]state=/.test(location.hash)) { parent.postMessage(location.hash, location.origin); return; }
   const C = window.Core, X = window.Sources, $ = (s, r = document) => r.querySelector(s), KEY = 'schlafpuls', view = $('#view');
   const PREVIEW = !!window.claude || /claude/.test(location.hostname);   // Vorschau in Claude: kein Zugriff auf Google
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -58,6 +60,7 @@
     let d = '', prev = null; pts.forEach(p => { d += (prev && (!o.gap || p.x - prev.x <= o.gap) ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.v ?? p.y).toFixed(1); prev = p; });
     if (o.dots) g += pts.map(p => `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="${pts.length > 45 ? 2 : 3}" fill="${o.col}" opacity=".55"/>`).join('');
     g += `<path d="${d}" fill="none" stroke="${o.col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    (o.strip || []).forEach(q => { g += `<rect x="${x(q[0])}" y="${h - B + 1}" width="${Math.max(1, x(q[1]) - x(q[0]))}" height="6" fill="${q[2]}"/>`; });
     if (o.mark) g += `<circle cx="${x(o.mark.x)}" cy="${y(o.mark.y)}" r="5" fill="${o.col}" stroke="#0f1c20" stroke-width="2"/><text class="v" x="${C.clamp(x(o.mark.x), L + 50, w - 50)}" y="${y(o.mark.y) + (o.mark.up ? -10 : 20)}" text-anchor="middle">${esc(o.mark.l)}</text>`;
     el.innerHTML = svg(w, h, g, o.name); hover(el, w, h - B, pts.map(p => x(p.x)), i => pts[i].t);
   }
@@ -118,7 +121,7 @@
       if (hr) mount('nhr', (e, w) => line(e, w, hr.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { L: 58, a: n.s, z: n.e, h: 150, col: 'var(--W)', gap: 20 * C.MIN, pad: 3, xl: hourTicks(n.s, n.e, w - 58).map(t => ({ x: t, l: lt(t) })), mark: (() => { const k = hr.pts.find(q => q[0] === hr.at); return { x: k[0], y: k[1], l: `Tiefpunkt ${lt(k[0])}` }; })(), name: 'Puls im Schlaf' }));
     });
     after(() => { if (cal.ready) mount('clk', (e, w) => clockChart(e, w, cal.H.slice(-14))); });
-    return `<section class="first"><div class="row between"><div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>${syncBtn()}</div>
+    return `<section class="first"><div class="row between"><div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div></div>
       <div class="hero">${ring(sc)}<div><h1>${esc(C.headline(S, n))}</h1><p class="sub"><b>${C.dur(n.asleep)}</b> geschlafen, von ${lt(n.s)} bis ${lt(n.e)}${CY.length ? `, in ${CY.length} ${CY.length === 1 ? 'Zyklus' : 'Zyklen'} zu rund ${Math.round(C.avg(CY.map(c => c.len)))} Minuten` : ''}</p>
       ${doneCk(ph, cd) < 3 ? `<button class="primary ckb" data-ck="${ph}">${PN[ph]} starten</button>` : ''}</div></div>
       ${n.st.length ? '<p class="cap">Schlafphasen</p><div id="hyp"></div>' : '<p class="dim" style="margin-top:20px">Für diese Nacht hat das Band keine Schlafphasen erkannt.</p>'}${hr ? '<p class="cap">Puls, Schläge pro Minute</p><div id="nhr"></div>' : ''}</section>
@@ -198,20 +201,17 @@
 
   function vMove() {
     const T = today(), k = hday || T, D = S.days[k] || {}, st = D.steps || 0, G = S.goals.steps, K = span(), v = K.map(q => C.num((S.days[q] || {}).steps)), full = K.map((q, i) => [q, v[i]]).filter(q => q[1] !== null && q[0] !== T).map(q => q[1]);
-    if (!Object.values(S.days).some(d => C.num(d.steps) !== null) && !S.hr.length) return nothing('Noch keine Bewegung', 'Verbinde dein Fitbit, dann erscheinen hier Schritte, Strecke und Puls.');
+    if (!Object.values(S.days).some(d => C.num(d.steps) !== null)) return nothing('Noch keine Bewegung', 'Verbinde dein Fitbit, dann erscheinen hier Schritte, und Strecke.');
     let streak = 0; for (let q = (S.days[T] || {}).steps >= G ? T : C.addDays(T, -1); (S.days[q] || {}).steps >= G; q = C.addDays(q, -1)) streak++;
-    const hs = S.sh.filter(h => C.dkey(h[0]) === k), hr = S.hr.filter(h => C.dkey(h[0]) === k), left = G - st, hi = hr.length ? hr.reduce((a, q) => (q[3] ?? q[1]) > (a[3] ?? a[1]) ? q : a) : null;
+    const hs = S.sh.filter(h => C.dkey(h[0]) === k), left = G - st;
     after(() => {
       if (hs.length) mount('mh', (e, w) => bars(e, w, Array.from({ length: 24 }, (_, h) => { const q = hs.filter(z => new Date(z[0]).getUTCHours() === h).reduce((a, z) => a + z[1], 0); return { l: C.clock(h * 60), v: q, t: `${nf(q)} Schritte\n${C.clock(h * 60)} bis ${C.clock(h * 60 + 60)}` }; }), { col: 'var(--R)', h: 190, name: 'Schritte pro Stunde' }));
       mount('md', (e, w) => bars(e, w, K.map((q, i) => ({ l: short(q), v: v[i] || 0, c: (v[i] || 0) >= G ? 'var(--R)' : '#6f8d93', t: `${v[i] === null ? 'Keine Daten' : nf(v[i]) + ' Schritte'}\n${long(q)}` })), { h: 200, L: 48, line: { y: G }, name: 'Schritte pro Tag' }));
-      if (hr.length) mount('mhr', (e, w) => line(e, w, hr.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: C.dms(k), z: C.dms(k) + C.DAY, h: 210, col: 'var(--W)', gap: 20 * C.MIN, pad: 4, xl: hourTicks(C.dms(k), C.dms(k) + C.DAY, w - 40).map(t => ({ x: t, l: lt(t) })), name: 'Puls im Tagesverlauf' }));
     });
-    return `<section class="first"><div class="row between"><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div>${syncBtn()}</div>
+    return `<section class="first"><div class="row between"><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>
       <h1 style="margin-top:18px">${nf(st)} Schritte</h1><p class="sub dim" style="margin:8px 0 12px;font-size:18px">${left <= 0 ? `Tagesziel von ${nf(G)} geschafft` : `Noch ${nf(left)} bis zu deinem Ziel, das sind etwa ${Math.max(5, Math.round(left / 100 / 5) * 5)} Minuten Gehen`}</p><span class="track" style="height:14px"><i style="width:${C.clamp(st / G) * 100}%;background:var(--R)"></i></span>
       <div class="facts" style="margin:24px 0 6px">${fact(nf(D.km, 1) + ' <small>km</small>', 'Strecke')}${fact(nf(D.kcal) + ' <small>kcal</small>', 'Verbrauch gesamt')}${fact(nf(D.azm) + ' <small>Min</small>', 'Aktivzone', 'Empfohlen sind 150 pro Woche')}${fact(`${streak} <small>${streak === 1 ? 'Tag' : 'Tage'}</small>`, 'Ziel in Folge erreicht')}</div>
       ${hs.length ? '<p class="cap">Schritte pro Stunde</p><div id="mh"></div>' : ''}</section>
-      <section><h2>Puls über den Tag</h2>${hr.length ? `<div class="facts" style="margin-bottom:12px">${fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls')}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim">Für diesen Tag ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
-      <div class="box"><h3>Live-Puls</h3><p class="dim small" style="margin:6px 0 12px">Zeigt deinen Puls direkt per Bluetooth. Vorher in der Google-Health-App beim Fitbit das Teilen der Herzfrequenz mit Geräten einschalten.</p><div class="row"><button id="liveBtn">${stopLive ? 'Beenden' : 'Live-Puls starten'}</button><span class="live" id="live" aria-live="off"></span></div></div></section>
       <section><div class="row between" style="margin-bottom:14px"><h2 style="margin:0">Schritte pro Tag</h2>${rangeSeg()}</div><p class="dim">${full.length ? `Im Schnitt ${nf(C.avg(full))}, Ziel an ${full.filter(q => q >= G).length} von ${full.length} Tagen erreicht.` : ''}</p><div id="md"></div><div class="legend"><span><i style="background:var(--R)"></i>Ziel erreicht</span><span><i style="background:#6f8d93"></i>Darunter</span></div></section>`;
   }
 
@@ -227,10 +227,45 @@
   }
   const hourless = (a, z, w) => { const n = Math.max(2, Math.floor(w / 80)), d = Math.max(1, Math.ceil((z - a) / C.DAY / n)), o = []; for (let t = z; t >= a; t -= d * C.DAY) o.push({ x: t, l: short(C.dkey(t)) }); return o; };
 
-  const syncBtn = () => S.demo ? '' : `<button data-sync ${busy ? 'disabled' : ''}>${busy ? 'Lädt …' : 'Aktualisieren'}</button>`;
+  /* ---------- Puls ---------- */
+  let cur = [], lv = [];   // cur: Minutenwerte von Google, lv: Live-Werte per Bluetooth
+  function latest() {
+    const l = lv[lv.length - 1]; if (stopLive && l && now() - l[0] < 15000) return { v: l[1], live: true };
+    const a = cur[cur.length - 1], h = S.hr[S.hr.length - 1], c = [a && { v: a[1], t: a[0] + C.MIN }, h && { v: h[1], t: h[0] + 5 * C.MIN }].filter(Boolean).sort((p, q) => q.t - p.t)[0];
+    return c ? { v: c.v, min: Math.max(0, Math.round((now() - c.t) / C.MIN)) } : null;
+  }
+  const lastRhr = () => { const k = Object.keys(S.days).sort().reverse().find(d => C.num(S.days[d].rhr) !== null); return k ? S.days[k].rhr : null; };
+  function nowText(p) {
+    if (!p) return stopLive ? 'Verbunden, warte auf den ersten Wert …' : 'Noch kein Wert da.';
+    const r = lastRhr(), d = r ? Math.round(p.v - r) : null, age = p.live ? 'Live vom Band' : p.min < 2 ? 'Gerade eben' : p.min < 90 ? `Vor ${p.min} Minuten` : p.min < 1440 ? `Vor ${Math.round(p.min / 60)} Stunden` : 'Älter als ein Tag';
+    return age + (d === null ? '' : d <= 5 ? `, nahe deinem Ruhepuls von ${Math.round(r)}` : `, ${d} über deinem Ruhepuls von ${Math.round(r)}`);
+  }
+  function paintNow() {   // aktualisiert nur die Anzeige, ohne die Seite neu aufzubauen
+    const b = $('#bpm'); if (!b) return; const p = latest(); b.textContent = p ? p.v : '–'; $('#bpmT').textContent = nowText(p); $('.now').classList.toggle('on', !!(p && p.live));
+    const e = $('#lvc'); if (!e) return; e.hidden = lv.length < 5; if (!e.hidden && e.clientWidth) line(e, e.clientWidth, lv.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min` })), { a: lv[0][0], z: lv[lv.length - 1][0], h: 120, col: 'var(--W)', gap: 10000, pad: 3, name: 'Live-Puls' });
+  }
+  function vPulse() {
+    const N = mains(), T = today(), k = hday || T; if (!S.hr.length && !cur.length && !stopLive && !X.bt()) return nothing('Noch kein Puls', 'Verbinde dein Fitbit, dann siehst du hier deinen Puls im Schlaf und am Tag.');
+    if (idx === undefined || idx >= N.length) idx = Math.max(0, N.length - 1); const n = N[idx], h = n && C.pulseNight(S, n), PN2 = { D: 'Tief', R: 'REM', L: 'Leicht', W: 'Wach' }, end = S.hr.length ? S.hr[S.hr.length - 1][0] : 0;
+    const hr = S.hr.concat(cur.filter(q => q[0] > end + 4 * C.MIN)).filter(q => C.dkey(q[0]) === k), D = S.days[k] || {}, hi = hr.length ? hr.reduce((a, q) => (q[3] ?? q[1]) > (a[3] ?? a[1]) ? q : a) : null, tr = N.map(x => [x, C.nightHr(S, x)]).filter(q => q[1]);
+    after(() => {
+      paintNow();
+      if (h) mount('pn', (e, w) => line(e, w, h.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: n.s, z: n.e, h: 240, col: 'var(--W)', gap: 20 * C.MIN, pad: 8, strip: n.st.map(s => [n.s + s[1] * C.MIN, n.s + (s[1] + s[2]) * C.MIN, s[0] === 'W' ? '#eef4f1' : `var(--${s[0]})`]), xl: hourTicks(n.s, n.e, w - 40).map(t => ({ x: t, l: lt(t) })), mark: (() => { const q = h.pts.find(z => z[0] === h.at); return { x: q[0], y: q[1], l: `Tiefpunkt ${lt(q[0])}` }; })(), name: 'Puls im Schlaf' }));
+      if (tr.length > 2) mount('pt', (e, w) => line(e, w, tr.map(([x, q], i) => ({ x: i, y: Math.round(q.avg), t: `${Math.round(q.avg)} im Schnitt\n${Math.round(q.low)} tiefster Wert\n${long(x.d)}` })), { a: 0, z: tr.length - 1, h: 180, col: 'var(--W)', dots: true, pad: 2, xl: xl(tr.map(q => q[0].d), w), name: 'Mittlerer Nachtpuls je Nacht' }));
+      if (hr.length) mount('mhr', (e, w) => line(e, w, hr.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: C.dms(k), z: C.dms(k) + C.DAY, h: 210, col: 'var(--W)', gap: 20 * C.MIN, pad: 4, xl: hourTicks(C.dms(k), C.dms(k) + C.DAY, w - 40).map(t => ({ x: t, l: lt(t) })), name: 'Puls im Tagesverlauf' }));
+    });
+    return `<section class="first"><h1>Puls jetzt</h1><div class="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15.500 2.500 12 2.500 8.500A5 5 0 0 1 12 6.300 5 5 0 0 1 21.500 8.500C21.500 12 19 15.500 12 21z"/></svg><span class="bpm" id="bpm"></span><span class="dim">Schläge<br>pro Minute</span></div><p id="bpmT"></p><div id="lvc" hidden style="margin-top:14px"></div>
+      <div class="row" style="margin-top:18px"><button id="liveBtn" class="${stopLive ? '' : 'primary'}">${stopLive ? 'Live-Puls beenden' : 'Live-Puls starten'}</button></div>
+      <details style="margin-top:8px"><summary>So klappt der Live-Puls</summary><p class="dim">Öffne die Google-Health-App, tippe oben auf „Verbindungen“, wähle dein Fitbit und dann „Herzfrequenz teilen“. Halte das Band ans Handy, komm hierher zurück und tippe auf „Live-Puls starten“. Das Teilen kostet Akku, beende es danach wieder.</p></details></section>
+      <section><div class="row between"><h2 style="margin:0">Puls im Schlaf</h2>${n ? `<div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
+      ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}${['D', 'R', 'L'].filter(q => h.by[q]).map(q => fact(nf(h.by[q]) + ' <small>/Min</small>', `Im ${{ D: 'Tiefschlaf', R: 'REM-Schlaf', L: 'leichten Schlaf' }[q]}`)).join('')}</div><div id="pn" style="margin-top:20px"></div><div class="legend">${['D', 'R', 'L', 'W'].filter(q => n.st.some(s => s[0] === q)).map(q => `<span><i style="background:${q === 'W' ? '#eef4f1' : `var(--${q})`}"></i>${PN2[q]}</span>`).join('')}</div>` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
+      ${tr.length > 2 ? '<p class="cap">Mittlerer Nachtpuls der letzten Nächte</p><div id="pt"></div>' : ''}</section>
+      <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
+  }
+
   function vConnect() {
     const id = store.get(KEY + '-client') || '', g = S.goals;
-    return `<section class="first"><h1>${S.demo ? 'Verbinde deine Daten' : 'Verbindungen'}</h1><p class="dim" style="margin-top:10px">${S.demo ? 'Einmal einrichten, danach reicht ein Tipp auf „Aktualisieren“.' : S.last ? `Zuletzt aktualisiert: ${long(C.dkey(S.last))}, ${lt(S.last)}.` : ''} Alles wird nur auf diesem Gerät gespeichert.</p>
+    return `<section class="first"><h1>${S.demo ? 'Verbinde deine Daten' : 'Verbindungen'}</h1><p class="dim" style="margin-top:10px">${S.demo ? 'Einmal einrichten, danach aktualisiert sich die App selbst.' : S.last ? `Zuletzt aktualisiert: ${long(C.dkey(S.last))}, ${lt(S.last)}.` : ''} Alles wird nur auf diesem Gerät gespeichert.</p>
       ${report ? `<div class="box"><h3 class="${report.err ? 'err' : ''}">${esc(report.title)}</h3>${report.lines.map(l => `<p class="small">${esc(l)}</p>`).join('')}</div>` : ''}</section>
       <div class="two"><section><h2>Fitbit über Google Health</h2>${PREVIEW ? '<div class="box"><p>Das hier ist die Vorschau in Claude. Sie darf keine Google-Daten abrufen. Das klappt, sobald die App unter ihrer eigenen Adresse läuft.</p></div>' : ''}
       <ol class="steps"><li>Öffne die <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> und lege ein Projekt an, mit demselben Google-Konto wie in der Google-Health-App.</li>
@@ -239,7 +274,7 @@
       <li>Unter <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener">Datenzugriff</a> die drei Leserechte zu Schlaf, Aktivität und Gesundheitswerten hinzufügen. Kopiere sie dafür als eine Zeile mit Kommas in das Feld für manuelle Einträge, sonst übernimmt Google sie nicht: <button id="copyScopes">Rechte kopieren</button><br><code>${X.SCOPES.join(', ')}</code></li>
       <li>Unter <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> eine „Webanwendung“ erstellen. Als autorisierte Weiterleitungs-URI eintragen:<br><code id="uri">${PREVIEW ? 'die Adresse deiner App' : esc(X.redirect())}</code>${PREVIEW ? '' : ' <button id="copyUri">Kopieren</button>'}</li><li>Die Client-ID hier einfügen. Das Client-Secret braucht die App nicht.</li></ol>
       <label>Client-ID<input id="cid" value="${esc(id)}" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label><div class="row" style="margin-top:12px"><button class="primary" data-sync ${PREVIEW || busy ? 'disabled' : ''}>${busy ? 'Lädt …' : S.last ? 'Aktualisieren' : 'Mit Google verbinden'}</button></div>
-      <p class="small dim" style="margin-top:12px">Google warnt beim ersten Mal, dass die App nicht überprüft ist. Das ist normal, denn sie gehört nur dir. Die Anmeldung läuft nach einer Stunde ab, dann meldet dich ein Tipp auf „Aktualisieren“ neu an.</p></section>
+      <p class="small dim" style="margin-top:12px">Google warnt beim ersten Mal, dass die App nicht überprüft ist. Das ist normal, denn sie gehört nur dir. Solange die App offen ist, holt sie jede Minute neue Werte. Klappt das nicht von selbst, tippe oben auf den Pfeil.</p></section>
       <section><h2>Xiaomi-Waage</h2><p>Automatisch geht es über Health Connect: Die Waage schreibt dorthin, Google Health liest es mit, und diese App bekommt es beim Aktualisieren.</p>
       <ol class="steps"><li>Eine App installieren, die deine Waage in Health Connect schreibt. Zepp Life passt zur Mi Scale und Mi Body Composition Scale. Für die S400 gibt es zum Beispiel MiScale Sync, dafür brauchst du zusätzlich den Bluetooth-Schlüssel der Waage.</li><li>In dieser App das Schreiben von Gewicht in Health Connect erlauben.</li><li>In der Google-Health-App Health Connect verbinden und Gewicht lesen lassen.</li></ol><p class="dim small">Die Smart Scale S200 gibt Messungen laut Xiaomi nur an Xiaomi Home weiter. Trag das Gewicht dann unter „Körper“ von Hand ein.</p>
       <h2 style="margin-top:32px">Deine Ziele</h2><div class="form"><label>Schlaf<select id="gSleep">${[360, 390, 420, 450, 480, 510, 540, 570, 600].concat([360, 390, 420, 450, 480, 510, 540, 570, 600].includes(g.sleep) ? [] : [g.sleep]).map(m => `<option value="${m}" ${m === g.sleep ? 'selected' : ''}>${C.dur(m)}</option>`).join('')}</select></label><label>Aufstehen um<input id="gWake" type="time" value="${g.wake}"></label><label>Schritte am Tag<input id="gSteps" inputmode="numeric" value="${g.steps}"></label><label>Zielgewicht in kg<input id="gKg" inputmode="decimal" value="${g.kg ? nf(g.kg, 1) : ''}"></label><label>Größe in cm<input id="gCm" inputmode="numeric" value="${g.cm || ''}"></label></div></section></div>
@@ -247,33 +282,50 @@
   }
 
   /* ---------- Rahmen ---------- */
-  const TABS = [['nacht', 'Schlaf', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/>', vNight], ['checkin', 'Check-in', '<path d="M4 5h16v11H11l-4 4v-4H4zM8.500 10.500l2.200 2.200L15.500 8"/>', vCheck], ['verlauf', 'Verlauf', '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', vTrend], ['bewegung', 'Bewegung', '<path d="M3 12h4l3-7 4 14 3-7h4"/>', vMove], ['koerper', 'Körper', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.500 10a5 5 0 0 1 7 0M12 11l1.500-2.500"/>', vBody], ['verbinden', 'Verbinden', '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', vConnect]];
+  const TABS = [['nacht', 'Schlaf', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/>', vNight], ['puls', 'Puls', '<path d="M12 20C5.500 15 3 12 3 8.500A4.700 4.700 0 0 1 12 6.500 4.700 4.700 0 0 1 21 8.500C21 12 18.500 15 12 20z"/>', vPulse], ['checkin', 'Check-in', '<path d="M4 5h16v11H11l-4 4v-4H4zM8.500 10.500l2.200 2.200L15.500 8"/>', vCheck], ['verlauf', 'Verlauf', '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', vTrend], ['bewegung', 'Bewegung', '<path d="M4 16.500V9l3.500 2L11 8l2 4 6.500 2.200a1.500 1.500 0 0 1 1 1.400v.900z M4 19.500h16.500"/>', vMove], ['koerper', 'Körper', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.500 10a5 5 0 0 1 7 0M12 11l1.500-2.500"/>', vBody], ['verbinden', 'Verbinden', '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', vConnect]];
   let tab = 'nacht', todo = []; const after = f => todo.push(f);
-  $('#tabs').innerHTML = TABS.slice(0, 5).map(t => `<button data-go="${t[0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${t[2]}</svg>${t[1]}</button>`).join('');
+  $('#tabs').innerHTML = TABS.slice(0, 6).map(t => `<button data-go="${t[0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${t[2]}</svg>${t[1]}</button>`).join('');
   function render(top) {
     charts.forEach((_, e) => ro.unobserve(e)); charts.clear(); untip(); todo = [];
-    view.innerHTML = TABS.find(t => t[0] === tab)[3](); todo.forEach(f => f()); $('#demo').hidden = !S.demo;
-    document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) scrollTo(0, 0);
+    view.innerHTML = TABS.find(t => t[0] === tab)[3](); todo.forEach(f => f()); $('#demo').hidden = !S.demo; head();
+    document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) { scrollTo(0, 0); view.classList.remove('neu'); void view.offsetWidth; view.classList.add('neu'); }
   }
+  function head() { const b = $('#sync'); b.hidden = S.demo; b.disabled = busy; b.classList.toggle('on', busy); $('#stand').textContent = S.demo || !S.last ? '' : busy ? 'Lädt …' : C.dkey(S.last) === today() ? lt(S.last) : short(C.dkey(S.last)); }
   const go = t => { tab = t; ck = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); };
   function real() { if (S.demo) { const g = S.goals; S = C.empty(); S.goals = { ...g, kg: null, cm: null }; mergeOwn(); idx = undefined; } }   // Beispiel nie mit echten Daten mischen
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
 
-  async function sync() {
+  let noQuiet = false;   // stille Anmeldung hat schon einmal nicht geklappt
+  async function renew(id) { if (X.token()) return true; if (noQuiet || !navigator.onLine) return false; const ok = await X.silent(id); if (!ok) noQuiet = true; return ok; }
+  const calm = () => ['nacht', 'puls', 'bewegung', 'verlauf'].includes(tab) && tipEl.hidden && document.visibilityState === 'visible';
+  /* quiet: läuft im Hintergrund, ohne Anmeldeseite, Meldungen und Sprünge */
+  async function sync(quiet) {
     if (busy) return; const id = store.get(KEY + '-client');
+    if (quiet && (!id || S.demo)) return;
     if (!id) { if (tab !== 'verbinden') go('verbinden'); toast('Trag zuerst deine Client-ID ein.'); return; }
-    if (!X.token()) { X.login(id); return; }
-    busy = true; render();
+    busy = true; head(); if (!quiet && tab === 'verbinden') render();
+    if (!await renew(id)) { busy = false; if (quiet) return head(); if (!navigator.onLine) { render(); return toast('Du bist offline.'); } X.login(id); return; }
     try {
       const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total;
-      if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
+      if (none && quiet) { /* später noch einmal */ }
+      else if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
       else {
-        real(); C.merge(S, r.data); S.last = now(); idx = undefined; save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
-        report = { title: `${c} ${c === 1 ? 'Nacht' : 'Nächte'} geladen`, lines: r.failed.map(f => `${f.name} fehlt: ${f.msg}`) }; toast(report.title + (r.failed.length ? `, ${r.failed.length} Bereiche fehlen (siehe Verbinden)` : '')); if (first && c) tab = 'nacht';
+        const see = idx !== undefined && idx < mains().length - 1 ? mains()[idx].d : null;
+        real(); C.merge(S, r.data); S.last = now(); idx = undefined; if (quiet && see) { const i = mains().findIndex(n => n.d === see); if (i >= 0) idx = i; } save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
+        report = { title: `${c} ${c === 1 ? 'Nacht' : 'Nächte'} geladen`, lines: r.failed.map(f => `${f.name} fehlt: ${f.msg}`) }; if (!quiet) toast(report.title + (r.failed.length ? `. Es fehlt: ${r.failed.map(f => f.name).join(', ')}` : '')); if (first && c) tab = 'nacht';
       }
-    } catch (e) { report = { err: true, title: 'Abruf fehlgeschlagen', lines: [e.message] }; } finally { busy = false; render(); }
+    } catch (e) { if (!quiet) report = { err: true, title: 'Abruf fehlgeschlagen', lines: [e.message] }; } finally { busy = false; if (!quiet || calm()) render(); else head(); }
   }
+  /* Solange die App offen ist: jede Minute Puls und Schritte, alle 15 Minuten alles */
+  let beatBusy = false;
+  async function beat() {
+    paintNow(); const id = store.get(KEY + '-client'); if (PREVIEW || S.demo || !id || busy || beatBusy || document.visibilityState !== 'visible' || !navigator.onLine) return;
+    if (!S.last || now() - S.last > 15 * C.MIN) return sync(true);
+    beatBusy = true;
+    try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
+  }
+  setInterval(beat, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { noQuiet = false; beat(); } });
 
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -289,9 +341,9 @@
       try { m('Waage auswählen …'); await X.scale(r => { m(`${nf(r.kg, 2)} kg ${r.stable ? '' : 'wird gemessen …'}`); if (r.stable) addW(r.kg, null, 'ble'); }, m); } catch (x) { m(x.name === 'NotFoundError' ? 'Keine Waage ausgewählt.' : 'Verbindung nicht möglich: ' + x.message); } return;
     }
     if (b.id === 'liveBtn') {
-      if (stopLive) { stopLive(); stopLive = null; return render(); } const o = t => { const q = $('#live'); if (q) q.textContent = t; };
+      if (stopLive) { const f = stopLive; stopLive = null; f(); return render(); }
       if (!X.bt()) return toast(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
-      try { stopLive = await X.pulse(v => o(v), () => { stopLive = null; o(''); const q = $('#liveBtn'); if (q) q.textContent = 'Live-Puls starten'; }); b.textContent = 'Beenden'; } catch (x) { toast(x.name === 'NotFoundError' ? 'Kein Gerät ausgewählt.' : 'Verbindung nicht möglich: ' + x.message); } return;
+      try { b.disabled = true; lv = []; const f = await X.pulse(v => { if (v > 0) { lv.push([now(), v]); lv = lv.filter(q => now() - q[0] < 5 * C.MIN); paintNow(); } }, () => { if (!stopLive) return; stopLive = null; toast('Verbindung zum Band getrennt.'); if (tab === 'puls') render(); }); stopLive = f; if (tab === 'puls') render(); } catch (x) { b.disabled = false; toast(x.name === 'NotFoundError' ? 'Kein Band gewählt. Ist „Herzfrequenz teilen“ in Google Health an?' : 'Verbindung nicht möglich: ' + x.message); } return;
     }
     if (b.id === 'copyUri' || b.id === 'copyScopes') { const uri = b.id === 'copyUri'; try { await navigator.clipboard.writeText(uri ? X.redirect() : X.SCOPES.join(', ')); toast(uri ? 'Adresse kopiert' : 'Rechte kopiert'); } catch { toast('Kopieren nicht erlaubt. Bitte markieren und kopieren.'); } return; }
     if (b.id === 'exp') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `schlaf-sicherung-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
@@ -313,6 +365,6 @@
   const ret = X.handleReturn(); if (ret && ret.error) { report = { err: true, title: 'Anmeldung nicht abgeschlossen', lines: [ret.error] }; tab = 'verbinden'; }
   const fromHash = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) { tab = h; return true; } };
   addEventListener('hashchange', () => { if (fromHash()) render(true); }); if (!ret) fromHash(); render();
-  if (!PREVIEW && (ret ? ret.ok : X.token() && !S.demo)) sync().then(() => { if (ret && ret.missing) toast('Nicht alle Rechte waren angehakt. Es fehlen darum Daten.'); });
+  if (!PREVIEW && (ret ? ret.ok : !S.demo)) sync(!ret).then(() => beat()).then(() => { if (ret && ret.missing) toast('Nicht alle Rechte waren angehakt. Es fehlen darum Daten.'); });
   if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

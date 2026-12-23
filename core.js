@@ -59,6 +59,17 @@
     return { avg: avg(p.map(x => x[1])), low: Math.min(...p.map(x => x[2] ?? x[1])), at: p[k][0], pos: (p[k][0] - n.s) / (n.e - n.s), pts: p };
   }
 
+  /* Puls einer Nacht im Detail: Mittel je Phase und Vergleich mit den Nächten davor */
+  function pulseNight(S, n) {
+    const h = nightHr(S, n); if (!h) return null;
+    const by = { D: [], R: [], L: [], W: [] };
+    h.pts.forEach(p => { const m = (p[0] - n.s) / MIN + 2.5, s = n.st.find(x => m >= x[1] && m < x[1] + x[2]); if (s) by[s[0]].push(p[1]); });
+    const o = S.nights.filter(x => !x.nap && x.d < n.d).slice(-13).map(x => nightHr(S, x)).filter(Boolean).map(x => x.avg), usual = o.length >= 3 ? med(o) : null, d = usual === null ? null : Math.round(h.avg - usual);
+    const text = [d === null ? 'Ab drei weiteren Nächten vergleicht die App mit deinem üblichen Wert.' : Math.abs(d) < 3 ? 'Dein Nachtpuls lag so hoch wie sonst.' : d > 0 ? `Dein Nachtpuls lag ${d} Schläge höher als sonst. Häufige Gründe sind spätes Essen, Alkohol, Stress, Wärme oder hartes Training.` : `Dein Nachtpuls lag ${-d} Schläge niedriger als sonst. Das spricht meist für gute Erholung.`,
+      h.pos < 0.35 ? 'Der Tiefpunkt kam früh, dein Körper ist schnell zur Ruhe gekommen.' : h.pos > 0.75 ? 'Der Tiefpunkt kam erst gegen Ende. Dein Körper hat lange gebraucht, um herunterzufahren.' : 'Der Tiefpunkt lag in der Mitte der Nacht, das ist ein ruhiger Verlauf.'];
+    return { ...h, by: Object.fromEntries(Object.entries(by).filter(e => e[1].length).map(([k, v]) => [k, avg(v)])), usual, delta: d, text };
+  }
+
   const prior = (S, n, k) => S.nights.filter(x => !x.nap && x.d < n.d && dms(n.d) - dms(x.d) <= k * DAY);
 
   /* ---------- Innere Uhr ----------
@@ -82,13 +93,16 @@
     return { ready: true, H, last, ok, of: l7.length, pct: Math.round(avg(l7.map(h => h.q)) * 100), set: l7.length >= 7 && ok >= 6 && last.ok, a: H.next - last.L / 2, z: H.next + last.L / 2, days, diff: goal - H.next };
   }
 
-  /* ---------- Schlafzyklen: jeder endet mit einem REM-Abschnitt ---------- */
+  /* ---------- Schlafzyklen: jeder endet mit einem REM-Abschnitt.
+     Der erste REM-Abschnitt fällt oft aus. Dann trennt der Beginn des nächsten Tiefschlafblocks zwei Zyklen. ---------- */
   function cycles(n) {
     if (!hasStages(n)) return [];
     const rem = []; n.st.filter(s => s[0] === 'R').forEach(s => { const l = rem[rem.length - 1]; if (l && s[1] - l[1] < 20) l[1] = s[1] + s[2]; else rem.push([s[1], s[1] + s[2]]); });
     const f = n.st.find(s => s[0] !== 'W'), out = []; let a = f ? f[1] : 0;
     rem.forEach(([x, z]) => { if (x - a < 15 && out.length) out[out.length - 1][1] = z; else out.push([a, z]); a = z; });
-    return out.map(c => ({ a: c[0], z: c[1], len: c[1] - c[0] }));
+    const deep = []; n.st.filter(s => s[0] === 'D').forEach(s => { const l = deep[deep.length - 1]; if (l && s[1] - l[1] < 12) l[1] = s[1] + s[2]; else deep.push([s[1], s[1] + s[2]]); });
+    const cut = out.flatMap(([x, z]) => { const r = []; let b = x; if (z - x > 120) deep.filter(q => q[0] > x && q[0] < z).forEach(q => { if (q[0] - b >= 50 && z - q[0] >= 40) { r.push([b, q[0]]); b = q[0]; } }); r.push([b, z]); return r; });
+    return cut.map(c => ({ a: c[0], z: c[1], len: c[1] - c[0] }));
   }
 
   /* ---------- Sleep Score, 0 bis 100 ---------- */
@@ -362,6 +376,6 @@
     return S;
   }
 
-  const api = { MIN, DAY, QS, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { MIN, DAY, QS, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

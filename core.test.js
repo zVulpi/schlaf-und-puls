@@ -76,3 +76,12 @@ test('Beispieldaten sind plausibel', () => {
   const S = C.demo(Date.UTC(2026, 11, 22, 21)); A.equal(S.nights.length, 45);
   S.nights.forEach(n => { A.ok(n.asleep > 240 && n.asleep < 660); A.equal(Math.round(C.sum(n.st.map(s => s[2]))), Math.round((n.e - n.s) / C.MIN)); const s = C.score(S, n).total; A.ok(s >= 0 && s <= 100); });
 });
+test('Ausgefallener REM-Abschnitt: Tiefschlaf trennt die Zyklen', () => {
+  const n = night('2026-11-02', 0, 380); n.st = [['L', 0, 20], ['D', 20, 40], ['L', 60, 60], ['D', 120, 15], ['L', 135, 20], ['R', 155, 45], ['L', 200, 80], ['R', 280, 50], ['L', 330, 50]];
+  A.deepEqual(C.cycles(n).map(c => [c.a, c.z]), [[0, 120], [120, 200], [200, 330]]);
+});
+test('Nachtpuls: Mittel je Phase und Vergleich', () => {
+  const S = C.demo(Date.UTC(2026, 10, 20, 12)), N = S.nights.filter(n => !n.nap), h = C.pulseNight(S, N[N.length - 1]);
+  A.ok(h.by.D > 30 && h.by.R > 30 && h.usual > 30 && h.low <= h.avg && h.text.length === 2);
+  A.equal(C.pulseNight({ ...S, hr: [] }, N[N.length - 1]), null);
+});
