@@ -1,4 +1,4 @@
-# Schlaf und Puls
+# Somna
 
 Persönliche Schlaf- und Fitness-App für Fitbit (über die Google Health API) und Xiaomi-Waage.
 Statische Seite ohne Server: Alle Daten bleiben im Browser des Geräts.

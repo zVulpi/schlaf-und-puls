@@ -83,5 +83,5 @@
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; onBpm(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1)); });
     await ch.startNotifications(); return () => dev.gatt.disconnect();
   }
-  window.Sources = { login, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
+  window.Sources = { SCOPES, login, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
 })();
