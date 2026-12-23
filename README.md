@@ -12,7 +12,8 @@ Im Code stehen keine persönlichen Daten und keine Schlüssel.
 - `core.js`: Sleep Score, innere Uhr, Schlafzyklen, Fragenkatalog, Muster, Befunde, Abendplan, Umwandlung der Google-Daten, Waagen-Protokoll
 - `sources.js`: Google-Anmeldung und Abruf, Bluetooth
 - `app.js`, `style.css`: Oberfläche
+- `sources.js` enthält auch die Brücke zur Android-App (`window.SomnaApp`): Anmeldung, Bluetooth, Sicherung
 - `core.test.js`: Tests, Start mit `node --test`
 
 ## Stand
-Mit Beispieldaten und einem nachgebildeten Google-Server getestet. Der Abruf mit echtem Konto klappt. Live-Puls, stille Anmeldung und Waage sind noch nicht mit echten Geräten geprüft.
+Mit Beispieldaten und einem nachgebildeten Google-Server getestet. Der Abruf mit echtem Konto klappt. Training, Live-Puls, stille Anmeldung, Waage und die Android-App sind noch nicht mit echten Geräten geprüft.

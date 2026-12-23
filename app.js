@@ -2,6 +2,16 @@
   'use strict';
   // Rückkehr der stillen Anmeldung: Ergebnis an die App melden, sonst nichts tun
   if (window !== parent && /[#&]state=/.test(location.hash)) { parent.postMessage(location.hash, location.origin); return; }
+  /* Diese Seite läuft in Chrome und soll etwas an die Android-App geben: Anmeldung oder eigene Einträge */
+  const hq = new URLSearchParams(location.hash.slice(1)), give = hq.get('uebergabe');
+  if (!X0() && ((hq.get('state') || '').startsWith('app') || /^[0-9a-f]{32}$/.test(give || ''))) {
+    let q = location.hash.slice(1); history.replaceState(null, '', location.pathname);
+    if (give) { let o = {}; try { const s = JSON.parse(localStorage.getItem('schlafpuls')) || {}, w = JSON.parse(localStorage.getItem('schlafpuls-own')) || {}; o = s.demo ? { ans: w.ans, notes: w.notes } : { ans: s.ans, notes: s.notes, goals: s.goals, weight: (s.weight || []).filter(x => x.src !== 'google') }; o.client = localStorage.getItem('schlafpuls-client'); } catch { /* nichts da */ } q = new URLSearchParams({ own: give, d: JSON.stringify(o) }); }
+    const u = window.Sources.back(q); document.querySelectorAll('#tabs, #gear, #sync, #demo').forEach(e => e.remove());
+    document.querySelector('#view').innerHTML = `<section class="first"><h1>${give ? 'Einträge an die App geben' : 'Anmeldung fertig'}</h1><p class="dim" style="margin:14px 0 22px">${give ? 'Übergeben werden Client-ID, Check-in-Antworten, Notizen, Ziele und von Hand eingetragene Gewichte. Deine Nächte lädt die App danach neu von Google.' : 'Weiter geht es in der App.'}</p><button class="primary" id="hand">${give ? 'An Somna übergeben' : 'Zurück zu Somna'}</button></section>`;
+    document.querySelector('#hand').onclick = () => location.assign(u); if (!give) location.assign(u); return;
+  }
+  function X0() { return !!window.Sources.nat; }
   const C = window.Core, X = window.Sources, $ = (s, r = document) => r.querySelector(s), KEY = 'schlafpuls', view = $('#view');
   const PREVIEW = !!window.claude || /claude/.test(location.hostname);   // Vorschau in Claude: kein Zugriff auf Google
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -60,6 +70,13 @@
     let d = '', prev = null; pts.forEach(p => { d += (prev && (!o.gap || p.x - prev.x <= o.gap) ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.v ?? p.y).toFixed(1); prev = p; });
     if (o.dots) g += pts.map(p => `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="${pts.length > 45 ? 2 : 3}" fill="${o.col}" opacity=".55"/>`).join('');
     g += `<path d="${d}" fill="none" stroke="${o.col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    /* Fläche unter der Kurve je Abschnitt einfärben: Schlafphase oder Trainingszone */
+    let fill = ''; (o.seg || []).forEach(([a, z, c]) => {
+      let d = '', first = 0; const close = () => { if (d) fill += `<path d="M${x(first).toFixed(1)} ${h - B}${d}V${h - B}z" fill="${c}"/>`; d = ''; };
+      for (let i = 0; i < pts.length - 1; i++) { const p = pts[i], q = pts[i + 1]; if (q.x <= a || p.x >= z || q.x === p.x) continue; if (o.gap && q.x - p.x > o.gap) { close(); continue; } const l = Math.max(a, p.x), r = Math.min(z, q.x), at = v => y(p.y + (q.y - p.y) * (v - p.x) / (q.x - p.x)).toFixed(1); if (!d) { first = l; d = `L${x(l).toFixed(1)} ${at(l)}`; } d += `L${x(r).toFixed(1)} ${at(r)}`; }
+      close();
+    });
+    if (fill) g += `<g opacity=".72">${fill}</g>`;
     (o.strip || []).forEach(q => { g += `<rect x="${x(q[0])}" y="${h - B + 1}" width="${Math.max(1, x(q[1]) - x(q[0]))}" height="6" fill="${q[2]}"/>`; });
     if (o.mark) g += `<circle cx="${x(o.mark.x)}" cy="${y(o.mark.y)}" r="5" fill="${o.col}" stroke="#0f1c20" stroke-width="2"/><text class="v" x="${C.clamp(x(o.mark.x), L + 50, w - 50)}" y="${y(o.mark.y) + (o.mark.up ? -10 : 20)}" text-anchor="middle">${esc(o.mark.l)}</text>`;
     el.innerHTML = svg(w, h, g, o.name); hover(el, w, h - B, pts.map(p => x(p.x)), i => pts[i].t);
@@ -118,7 +135,7 @@
       C.num(D.temp) !== null && fact((D.temp >= 0 ? '+' : '−') + nf(Math.abs(D.temp), 1) + ' <small>°C</small>', 'Hauttemperatur', 'gegenüber deinem Normalwert')].filter(Boolean);
     after(() => {
       if (n.st.length) mount('hyp', (e, w) => hypno(e, w, n));
-      if (hr) mount('nhr', (e, w) => line(e, w, hr.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { L: 58, a: n.s, z: n.e, h: 150, col: 'var(--W)', gap: 20 * C.MIN, pad: 3, xl: hourTicks(n.s, n.e, w - 58).map(t => ({ x: t, l: lt(t) })), mark: (() => { const k = hr.pts.find(q => q[0] === hr.at); return { x: k[0], y: k[1], l: `Tiefpunkt ${lt(k[0])}` }; })(), name: 'Puls im Schlaf' }));
+      if (hr) mount('nhr', (e, w) => line(e, w, hr.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { L: 58, a: n.s, z: n.e, h: 190, col: 'var(--ink)', gap: 20 * C.MIN, pad: 7, seg: n.st.map(s => [n.s + s[1] * C.MIN, n.s + (s[1] + s[2]) * C.MIN, s[0] === 'W' ? '#eef4f1' : `var(--${s[0]})`]), xl: hourTicks(n.s, n.e, w - 58).map(t => ({ x: t, l: lt(t) })), mark: (() => { const k = hr.pts.find(q => q[0] === hr.at); return { x: k[0], y: k[1], l: `Tiefpunkt ${lt(k[0])}` }; })(), name: 'Puls im Schlaf' }));
     });
     after(() => { if (cal.ready) mount('clk', (e, w) => clockChart(e, w, cal.H.slice(-14))); });
     return `<section class="first"><div class="row between"><div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div></div>
@@ -209,6 +226,7 @@
       mount('md', (e, w) => bars(e, w, K.map((q, i) => ({ l: short(q), v: v[i] || 0, c: (v[i] || 0) >= G ? 'var(--R)' : '#6f8d93', t: `${v[i] === null ? 'Keine Daten' : nf(v[i]) + ' Schritte'}\n${long(q)}` })), { h: 200, L: 48, line: { y: G }, name: 'Schritte pro Tag' }));
     });
     return `<section class="first"><div class="row between"><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>
+      <button class="primary go" data-go="training" style="margin:16px 0 6px">${act ? 'Zum laufenden Training' : 'Training starten'}</button>
       <h1 style="margin-top:18px">${nf(st)} Schritte</h1><p class="sub dim" style="margin:8px 0 12px;font-size:18px">${left <= 0 ? `Tagesziel von ${nf(G)} geschafft` : `Noch ${nf(left)} bis zu deinem Ziel, das sind etwa ${Math.max(5, Math.round(left / 100 / 5) * 5)} Minuten Gehen`}</p><span class="track" style="height:14px"><i style="width:${C.clamp(st / G) * 100}%;background:var(--R)"></i></span>
       <div class="facts" style="margin:24px 0 6px">${fact(nf(D.km, 1) + ' <small>km</small>', 'Strecke')}${fact(nf(D.kcal) + ' <small>kcal</small>', 'Verbrauch gesamt')}${fact(nf(D.azm) + ' <small>Min</small>', 'Aktivzone', 'Empfohlen sind 150 pro Woche')}${fact(`${streak} <small>${streak === 1 ? 'Tag' : 'Tage'}</small>`, 'Ziel in Folge erreicht')}</div>
       ${hs.length ? '<p class="cap">Schritte pro Stunde</p><div id="mh"></div>' : ''}</section>
@@ -226,6 +244,54 @@
       ${W.length ? `<section><details><summary>Alle Messungen</summary><div class="scroll"><table><thead><tr><th>Datum</th><th>Gewicht</th><th>Fett</th><th>Quelle</th><th></th></tr></thead><tbody>${[...W].reverse().slice(0, 100).map(w => `<tr><td>${long(C.dkey(w.t))}, ${lt(w.t)}</td><td>${nf(w.kg, 1)} kg</td><td>${w.fat ? nf(w.fat, 1) + ' %' : '–'}</td><td>${SRC[w.src]}</td><td>${w.src === 'google' ? '' : `<button data-del="${esc(w.id)}">Löschen</button>`}</td></tr>`).join('')}</tbody></table></div></details></section>` : ''}`;
   }
   const hourless = (a, z, w) => { const n = Math.max(2, Math.floor(w / 80)), d = Math.max(1, Math.ceil((z - a) / C.DAY / n)), o = []; for (let t = z; t >= a; t -= d * C.DAY) o.push({ x: t, l: short(C.dkey(t)) }); return o; };
+
+  /* Zeit und Puls je Abschnitt, gleich für Schlafphasen und Trainingszonen: [Name, Farbe, Minuten, Puls, Zusatz] */
+  function split(R) { const t = R.reduce((a, r) => a + r[2], 0) || 1; return `<div class="split">${R.map(([nm, c, m, p, x]) => `<div><b>${nm}${x ? ` <small class="dim">${x}</small>` : ''}</b><span>${m >= 1 ? C.dur(m) : m > 0 ? 'unter 1 Min' : '–'}</span><span class="track"><i style="width:${m / t * 100}%;background:${c}"></i></span><span class="dim small">${p ? `Puls ${nf(p)}` : ''}</span></div>`).join('')}</div>`; }
+
+  /* ---------- Training ---------- */
+  let act = null, sel = null, kind = 'Laufen', drawn = 0;
+  try { const a = JSON.parse(store.get(KEY + '-training')); if (a && C.WORK.includes(a.type) && now() - a.s < 12 * 3600000) act = { type: a.type, s: +a.s, pts: (a.pts || []).filter(p => p[1] > 0) }; } catch { /* keins offen */ }
+  const keepAct = () => store.set(KEY + '-training', JSON.stringify(act));
+  const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), p = v => String(v).padStart(2, '0'); return (h ? h + ':' + p(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + p(s % 60); };
+  const actW = () => ({ id: 'jetzt', type: act.type, s: act.s, e: now(), pts: C.fillPts(act.pts, cur, act.s, now()) });
+  const zoneRows = r => C.ZONES.map((z, i) => [z[0], `var(--${z[1]})`, r.zones[i].min, r.zones[i].avg, i ? `ab ${r.Z.lo[i]}` : `unter ${r.Z.lo[1]}`]);
+  const workChart = (e, w, W, r) => line(e, w, W.pts.map(p => ({ x: p[0], y: p[1], t: `${p[1]} Schläge/Min\n${C.ZONES[r.Z.of(p[1])][0]}\nnach ${mmss(p[0] - W.s)}` })), { a: W.s, z: W.e, h: 240, col: 'var(--ink)', gap: 90000, pad: 6, seg: r.seg.map(q => [q[0], q[1], `var(--${C.ZONES[q[2]][1]})`]), xl: (() => { const m = (W.e - W.s) / C.MIN, st = [1, 2, 5, 10, 15, 30, 60, 120].find(k => m / k * 50 <= w - 40) || 240, o = []; for (let k = 0; k <= m; k += st) o.push({ x: W.s + k * C.MIN, l: k + ' Min' }); return o; })(), name: 'Puls im Training nach Zonen' });
+  function vTrain() {
+    if (act) {
+      after(() => { drawn = 0; paintTrain(); });
+      return `<section class="first"><div class="row between"><h1>${esc(act.type)}</h1><span class="clock" id="tT"></span></div><div class="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15.500 2.500 12 2.500 8.500A5 5 0 0 1 12 6.300 5 5 0 0 1 21.500 8.500C21.500 12 19 15.500 12 21z"/></svg><span class="bpm" id="bpm"></span><b id="tZ" class="zone"></b></div><p id="bpmT" class="dim"></p><p id="tE" class="dim" style="margin-top:16px">Die Kurve erscheint mit den ersten Werten.</p><div id="tC" style="margin-top:14px"></div><div id="tR"></div>
+        <div class="row" style="margin-top:22px"><button class="primary" id="wEnd">Training beenden</button>${stopLive ? '' : '<button id="liveBtn">Band live verbinden</button>'}</div><p class="small dim" style="margin-top:14px">Der Bildschirm bleibt an, solange Somna offen ist. Sperrst du das Handy, misst dein Band weiter, und die fehlenden Werte kommen nach der Synchronisierung dazu.</p></section>`;
+    }
+    const W = S.work.find(w => w.id === sel);
+    if (W) {
+      const r = C.workout(S, W); if (W.pts.length > 1) after(() => mount('wc', (e, w) => workChart(e, w, W, r)));
+      return `<section class="first"><button data-work="">Alle Trainings</button><h1 style="margin-top:20px">${esc(W.type)}</h1><p class="sub dim" style="margin:8px 0 18px;font-size:18px">${long(C.dkey(W.s))}, ${lt(W.s)} bis ${lt(W.e)}</p><p>${C.workText(S, W, r).join(' ')}</p>
+        <div class="facts" style="margin:22px 0">${fact(mmss(W.e - W.s), 'Dauer')}${r.avg ? fact(nf(r.avg) + ' <small>/Min</small>', 'Puls im Schnitt') + fact(nf(r.top) + ' <small>/Min</small>', 'Höchster Puls', `${Math.round(r.top / r.Z.max * 100)} % vom Maximum`) + fact(nf(r.azm) + ' <small>Min</small>', 'Aktivminuten', 'Intensiv zählt doppelt') : ''}</div>
+        ${W.pts.length > 1 ? `<div id="wc"></div>${split(zoneRows(r))}` : ''}${r.ms && r.cover < 0.9 ? `<p class="small dim" style="margin-top:14px">Für ${Math.round(r.cover * 100)} % der Zeit liegen Pulswerte vor.</p>` : ''}<div class="row" style="margin-top:24px"><button id="wDel">Training löschen</button></div></section>`;
+    }
+    const Z = C.zones(S);
+    return `<section class="first"><h1>Training</h1><p class="dim" style="margin-top:10px">Zeichnet deinen Puls auf und zeigt, in welcher Zone du trainierst.</p><div class="chips" role="group" aria-label="Art des Trainings" style="margin-top:20px">${C.WORK.map(k => `<button data-kind="${k}" aria-pressed="${k === kind}">${k}</button>`).join('')}</div>
+      ${S.goals.age ? '' : '<label style="max-width:240px;margin-bottom:20px">Dein Alter, für passende Zonen<input id="gAge" inputmode="numeric" autocomplete="off"></label>'}<button class="primary go" id="wGo">Training starten</button>
+      <p class="small dim" style="margin-top:14px">Für Werte in Echtzeit vorher in Google Health unter „Verbindungen“ beim Fitbit „Herzfrequenz teilen“ einschalten. Ohne das kommt der Puls mit Verzögerung.</p></section>
+      <section><h2>Bisherige Trainings</h2>${S.work.length ? `<div class="works">${[...S.work].reverse().slice(0, 40).map(w => { const r = C.workout(S, w), t = r.zones.reduce((a, q) => a + q.min, 0) || 1; return `<button data-work="${esc(w.id)}"><b>${esc(w.type)}</b><span>${mmss(w.e - w.s)}</span><span class="dim small">${long(C.dkey(w.s))}</span><span class="dim small">${r.avg ? `Puls ${nf(r.avg)}` : 'Puls folgt'}</span><span class="mix">${r.zones.map((q, i) => q.min ? `<i style="width:${q.min / t * 100}%;background:var(--${C.ZONES[i][1]})"></i>` : '').join('')}</span></button>`; }).join('')}</div>` : '<p class="dim">Noch keins aufgezeichnet.</p>'}</section>
+      <section><h2>Deine Zonen</h2><dl style="margin:0">${C.ZONES.map((z, i) => `<div><dt><i class="dot" style="background:var(--${z[1]})"></i>${z[0]}</dt><dd>${i ? `ab ${Z.lo[i]}` : `unter ${Z.lo[1]}`}</dd></div>`).join('')}</dl><p class="small dim" style="margin-top:14px">Berechnet aus deinem Ruhepuls von ${nf(Z.rhr)} und einem geschätzten Maximalpuls von ${Z.max}${S.goals.age ? '' : ' (angenommen: 30 Jahre)'}. Dein echter Maximalpuls kann um 10 Schläge oder mehr abweichen.</p></section>`;
+  }
+  function paintTrain() {
+    const b = $('#gear'), h = $('#stand'); if (act && tab !== 'training') { h.innerHTML = `<button data-go="training" class="run">Training ${mmss(now() - act.s)}</button>`; } if (!act || tab !== 'training' || !$('#tT') || !b) return;
+    $('#tT').textContent = mmss(now() - act.s); paintNow(); const p = latest(), z = $('#tZ'), fresh = p && (p.live || p.min < 3), Z = C.zones(S), k = fresh ? Z.of(p.v) : -1; z.textContent = fresh ? C.ZONES[k][0] : ''; z.style.color = fresh ? `var(--${C.ZONES[k][1]})` : '';
+    if (now() - drawn < 5000 || !tipEl.hidden) return; drawn = now(); const W = actW(), e = $('#tC'); if (W.pts.length < 2) return; const r = C.workout(S, W); $('#tE').hidden = true; workChart(e, e.clientWidth, W, r); $('#tR').innerHTML = split(zoneRows(r));
+  }
+  setInterval(() => { if (act) paintTrain(); }, 1000);
+  function endTrain() {
+    const w = { ...actW(), id: 'w' + act.s, full: false }; act = null; store.set(KEY + '-training', 'null'); X.awake(false); if (stopLive) { const f = stopLive; stopLive = null; f(); } if (w.e - w.s < 60000) { render(true); return toast('Unter einer Minute, nicht gespeichert.'); }
+    w.full = C.workout(S, w).cover >= 0.9; S.work.push(w); S.work = S.work.slice(-80); sel = w.id; save(); render(true); fillWork();
+  }
+  /* Lücken in Trainings mit den Werten füllen, die das Band später an Google gibt */
+  async function fillWork() {
+    const L = S.work.filter(w => !w.full && now() - w.s < 13 * C.DAY).slice(-5); if (S.demo || PREVIEW || !X.token()) return; let ch = false;
+    for (const w of L) try { const n = w.pts.length; w.pts = C.fillPts(w.pts, await X.span(w.s, w.e), w.s, w.e); if (w.pts.length > n) ch = true; if (C.workout(S, w).cover >= 0.9 || now() - w.e > C.DAY) { w.full = true; ch = true; } } catch { /* nächstes Mal */ }
+    if (ch) { save(); if (tab === 'training' && !act && tipEl.hidden && !/INPUT/.test(document.activeElement.tagName)) render(); }
+  }
 
   /* ---------- Puls ---------- */
   let cur = [], lv = [];   // cur: Minutenwerte von Google, lv: Live-Werte per Bluetooth
@@ -250,7 +316,7 @@
     const hr = S.hr.concat(cur.filter(q => q[0] > end + 4 * C.MIN)).filter(q => C.dkey(q[0]) === k), D = S.days[k] || {}, hi = hr.length ? hr.reduce((a, q) => (q[3] ?? q[1]) > (a[3] ?? a[1]) ? q : a) : null, tr = N.map(x => [x, C.nightHr(S, x)]).filter(q => q[1]);
     after(() => {
       paintNow();
-      if (h) mount('pn', (e, w) => line(e, w, h.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: n.s, z: n.e, h: 240, col: 'var(--W)', gap: 20 * C.MIN, pad: 8, strip: n.st.map(s => [n.s + s[1] * C.MIN, n.s + (s[1] + s[2]) * C.MIN, s[0] === 'W' ? '#eef4f1' : `var(--${s[0]})`]), xl: hourTicks(n.s, n.e, w - 40).map(t => ({ x: t, l: lt(t) })), mark: (() => { const q = h.pts.find(z => z[0] === h.at); return { x: q[0], y: q[1], l: `Tiefpunkt ${lt(q[0])}` }; })(), name: 'Puls im Schlaf' }));
+      if (h) mount('pn', (e, w) => line(e, w, h.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: n.s, z: n.e, h: 240, col: 'var(--ink)', gap: 20 * C.MIN, pad: 8, seg: n.st.map(s => [n.s + s[1] * C.MIN, n.s + (s[1] + s[2]) * C.MIN, s[0] === 'W' ? '#eef4f1' : `var(--${s[0]})`]), xl: hourTicks(n.s, n.e, w - 40).map(t => ({ x: t, l: lt(t) })), mark: (() => { const q = h.pts.find(z => z[0] === h.at); return { x: q[0], y: q[1], l: `Tiefpunkt ${lt(q[0])}` }; })(), name: 'Puls im Schlaf' }));
       if (tr.length > 2) mount('pt', (e, w) => line(e, w, tr.map(([x, q], i) => ({ x: i, y: Math.round(q.avg), t: `${Math.round(q.avg)} im Schnitt\n${Math.round(q.low)} tiefster Wert\n${long(x.d)}` })), { a: 0, z: tr.length - 1, h: 180, col: 'var(--W)', dots: true, pad: 2, xl: xl(tr.map(q => q[0].d), w), name: 'Mittlerer Nachtpuls je Nacht' }));
       if (hr.length) mount('mhr', (e, w) => line(e, w, hr.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { a: C.dms(k), z: C.dms(k) + C.DAY, h: 210, col: 'var(--W)', gap: 20 * C.MIN, pad: 4, xl: hourTicks(C.dms(k), C.dms(k) + C.DAY, w - 40).map(t => ({ x: t, l: lt(t) })), name: 'Puls im Tagesverlauf' }));
     });
@@ -258,7 +324,7 @@
       <div class="row" style="margin-top:18px"><button id="liveBtn" class="${stopLive ? '' : 'primary'}">${stopLive ? 'Live-Puls beenden' : 'Live-Puls starten'}</button></div>
       <details style="margin-top:8px"><summary>So klappt der Live-Puls</summary><p class="dim">Öffne die Google-Health-App, tippe oben auf „Verbindungen“, wähle dein Fitbit und dann „Herzfrequenz teilen“. Halte das Band ans Handy, komm hierher zurück und tippe auf „Live-Puls starten“. Das Teilen kostet Akku, beende es danach wieder.</p></details></section>
       <section><div class="row between"><h2 style="margin:0">Puls im Schlaf</h2>${n ? `<div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
-      ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}${['D', 'R', 'L'].filter(q => h.by[q]).map(q => fact(nf(h.by[q]) + ' <small>/Min</small>', `Im ${{ D: 'Tiefschlaf', R: 'REM-Schlaf', L: 'leichten Schlaf' }[q]}`)).join('')}</div><div id="pn" style="margin-top:20px"></div><div class="legend">${['D', 'R', 'L', 'W'].filter(q => n.st.some(s => s[0] === q)).map(q => `<span><i style="background:${q === 'W' ? '#eef4f1' : `var(--${q})`}"></i>${PN2[q]}</span>`).join('')}</div>` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
+      ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}</div><div id="pn" style="margin-top:20px"></div>${split(['D', 'R', 'L', 'W'].map(q => [PN2[q], q === 'W' ? '#eef4f1' : `var(--${q})`, C.stageMin(n)[q], h.by[q]]))}` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
       ${tr.length > 2 ? '<p class="cap">Mittlerer Nachtpuls der letzten Nächte</p><div id="pt"></div>' : ''}</section>
       <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
   }
@@ -267,6 +333,7 @@
     const id = store.get(KEY + '-client') || '', g = S.goals;
     return `<section class="first"><h1>${S.demo ? 'Verbinde deine Daten' : 'Verbindungen'}</h1><p class="dim" style="margin-top:10px">${S.demo ? 'Einmal einrichten, danach aktualisiert sich die App selbst.' : S.last ? `Zuletzt aktualisiert: ${long(C.dkey(S.last))}, ${lt(S.last)}.` : ''} Alles wird nur auf diesem Gerät gespeichert.</p>
       ${report ? `<div class="box"><h3 class="${report.err ? 'err' : ''}">${esc(report.title)}</h3>${report.lines.map(l => `<p class="small">${esc(l)}</p>`).join('')}</div>` : ''}</section>
+      ${X.nat && !id ? '<div class="box"><h3>Hast du Somna schon in Chrome benutzt?</h3><p class="dim" style="margin:6px 0 14px">Dann hol dir Client-ID und Check-in-Antworten einmal herüber. Danach meldest du dich bei Google an, und die App lädt deine Nächte.</p><button class="primary" id="chrome">Aus Chrome übernehmen</button></div>' : ''}
       <div class="two"><section><h2>Fitbit über Google Health</h2>${PREVIEW ? '<div class="box"><p>Das hier ist die Vorschau in Claude. Sie darf keine Google-Daten abrufen. Das klappt, sobald die App unter ihrer eigenen Adresse läuft.</p></div>' : ''}
       <ol class="steps"><li>Öffne die <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> und lege ein Projekt an, mit demselben Google-Konto wie in der Google-Health-App.</li>
       <li><a href="https://console.cloud.google.com/apis/library/health.googleapis.com" target="_blank" rel="noopener">Google Health API</a> suchen und auf „Aktivieren“ tippen.</li>
@@ -274,25 +341,25 @@
       <li>Unter <a href="https://console.cloud.google.com/auth/scopes" target="_blank" rel="noopener">Datenzugriff</a> die drei Leserechte zu Schlaf, Aktivität und Gesundheitswerten hinzufügen. Kopiere sie dafür als eine Zeile mit Kommas in das Feld für manuelle Einträge, sonst übernimmt Google sie nicht: <button id="copyScopes">Rechte kopieren</button><br><code>${X.SCOPES.join(', ')}</code></li>
       <li>Unter <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> eine „Webanwendung“ erstellen. Als autorisierte Weiterleitungs-URI eintragen:<br><code id="uri">${PREVIEW ? 'die Adresse deiner App' : esc(X.redirect())}</code>${PREVIEW ? '' : ' <button id="copyUri">Kopieren</button>'}</li><li>Die Client-ID hier einfügen. Das Client-Secret braucht die App nicht.</li></ol>
       <label>Client-ID<input id="cid" value="${esc(id)}" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label><div class="row" style="margin-top:12px"><button class="primary" data-sync ${PREVIEW || busy ? 'disabled' : ''}>${busy ? 'Lädt …' : S.last ? 'Aktualisieren' : 'Mit Google verbinden'}</button></div>
-      <p class="small dim" style="margin-top:12px">Google warnt beim ersten Mal, dass die App nicht überprüft ist. Das ist normal, denn sie gehört nur dir. Solange die App offen ist, holt sie jede Minute neue Werte. Klappt das nicht von selbst, tippe oben auf den Pfeil.</p></section>
+      <p class="small dim" style="margin-top:12px">Google warnt beim ersten Mal, dass die App nicht überprüft ist. Das ist normal, denn sie gehört nur dir. Solange die App offen ist, holt sie jede Minute neue Werte. Klappt das nicht von selbst, tippe oben auf den Pfeil.</p>${X.nat ? `<details style="margin-top:8px"><summary>Ohne Anmeldefenster</summary><p class="dim">Sonst musst du dich nach einer Stunde neu anmelden. Lege unter <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> im selben Projekt einen zweiten Client vom Typ „Android“ an, mit diesem Paketnamen und Fingerabdruck. Die Client-ID daraus brauchst du nirgends einzutragen.</p>${[['Paketname', X.PKG], ['SHA-1-Fingerabdruck', 'E7:D6:1B:80:D2:4A:24:D9:E0:3F:16:5C:63:B4:6F:ED:3A:71:F8:99']].map(q => `<p class="small dim" style="margin-top:12px">${q[0]}</p><code>${q[1]}</code> <button id="copySha" data-v="${q[1]}">Kopieren</button>`).join('')}</details>` : ''}</section>
       <section><h2>Xiaomi-Waage</h2><p>Automatisch geht es über Health Connect: Die Waage schreibt dorthin, Google Health liest es mit, und diese App bekommt es beim Aktualisieren.</p>
       <ol class="steps"><li>Eine App installieren, die deine Waage in Health Connect schreibt. Zepp Life passt zur Mi Scale und Mi Body Composition Scale. Für die S400 gibt es zum Beispiel MiScale Sync, dafür brauchst du zusätzlich den Bluetooth-Schlüssel der Waage.</li><li>In dieser App das Schreiben von Gewicht in Health Connect erlauben.</li><li>In der Google-Health-App Health Connect verbinden und Gewicht lesen lassen.</li></ol><p class="dim small">Die Smart Scale S200 gibt Messungen laut Xiaomi nur an Xiaomi Home weiter. Trag das Gewicht dann unter „Körper“ von Hand ein.</p>
-      <h2 style="margin-top:32px">Deine Ziele</h2><div class="form"><label>Schlaf<select id="gSleep">${[360, 390, 420, 450, 480, 510, 540, 570, 600].concat([360, 390, 420, 450, 480, 510, 540, 570, 600].includes(g.sleep) ? [] : [g.sleep]).map(m => `<option value="${m}" ${m === g.sleep ? 'selected' : ''}>${C.dur(m)}</option>`).join('')}</select></label><label>Aufstehen um<input id="gWake" type="time" value="${g.wake}"></label><label>Schritte am Tag<input id="gSteps" inputmode="numeric" value="${g.steps}"></label><label>Zielgewicht in kg<input id="gKg" inputmode="decimal" value="${g.kg ? nf(g.kg, 1) : ''}"></label><label>Größe in cm<input id="gCm" inputmode="numeric" value="${g.cm || ''}"></label></div></section></div>
+      <h2 style="margin-top:32px">Deine Ziele</h2><div class="form"><label>Schlaf<select id="gSleep">${[360, 390, 420, 450, 480, 510, 540, 570, 600].concat([360, 390, 420, 450, 480, 510, 540, 570, 600].includes(g.sleep) ? [] : [g.sleep]).map(m => `<option value="${m}" ${m === g.sleep ? 'selected' : ''}>${C.dur(m)}</option>`).join('')}</select></label><label>Aufstehen um<input id="gWake" type="time" value="${g.wake}"></label><label>Schritte am Tag<input id="gSteps" inputmode="numeric" value="${g.steps}"></label><label>Zielgewicht in kg<input id="gKg" inputmode="decimal" value="${g.kg ? nf(g.kg, 1) : ''}"></label><label>Alter<input id="gAge" inputmode="numeric" value="${g.age || ''}"></label><label>Größe in cm<input id="gCm" inputmode="numeric" value="${g.cm || ''}"></label></div></section></div>
       <section><h2>Sicherung</h2><p class="dim">Löschst du die Browserdaten, sind auch deine Einträge weg. Speichere deshalb ab und zu eine Sicherung.</p><div class="row" style="margin-top:14px">${PREVIEW ? '' : '<button id="exp">Sicherung speichern</button>'}<button id="imp">Sicherung laden</button><input type="file" id="file" accept=".json,application/json" hidden>${S.demo ? '<button id="blank">Beispieldaten ausblenden</button>' : '<button id="wipe">Alle Daten löschen</button>'}</div></section>`;
   }
 
   /* ---------- Rahmen ---------- */
-  const TABS = [['nacht', 'Schlaf', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/>', vNight], ['puls', 'Puls', '<path d="M12 20C5.500 15 3 12 3 8.500A4.700 4.700 0 0 1 12 6.500 4.700 4.700 0 0 1 21 8.500C21 12 18.500 15 12 20z"/>', vPulse], ['checkin', 'Check-in', '<path d="M4 5h16v11H11l-4 4v-4H4zM8.500 10.500l2.200 2.200L15.500 8"/>', vCheck], ['verlauf', 'Verlauf', '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', vTrend], ['bewegung', 'Bewegung', '<path d="M4 16.500V9l3.500 2L11 8l2 4 6.500 2.200a1.500 1.500 0 0 1 1 1.400v.900z M4 19.500h16.500"/>', vMove], ['koerper', 'Körper', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.500 10a5 5 0 0 1 7 0M12 11l1.500-2.500"/>', vBody], ['verbinden', 'Verbinden', '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', vConnect]];
+  const TABS = [['nacht', 'Schlaf', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/>', vNight], ['puls', 'Puls', '<path d="M12 20C5.500 15 3 12 3 8.500A4.700 4.700 0 0 1 12 6.500 4.700 4.700 0 0 1 21 8.500C21 12 18.500 15 12 20z"/>', vPulse], ['checkin', 'Check-in', '<path d="M4 5h16v11H11l-4 4v-4H4zM8.500 10.500l2.200 2.200L15.500 8"/>', vCheck], ['verlauf', 'Verlauf', '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', vTrend], ['bewegung', 'Bewegung', '<path d="M4 16.500V9l3.500 2L11 8l2 4 6.500 2.200a1.500 1.500 0 0 1 1 1.400v.900z M4 19.500h16.500"/>', vMove], ['koerper', 'Körper', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.500 10a5 5 0 0 1 7 0M12 11l1.500-2.500"/>', vBody], ['verbinden', 'Verbinden', '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', vConnect], ['training', 'Training', '', vTrain]];
   let tab = 'nacht', todo = []; const after = f => todo.push(f);
   $('#tabs').innerHTML = TABS.slice(0, 6).map(t => `<button data-go="${t[0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${t[2]}</svg>${t[1]}</button>`).join('');
   function render(top) {
     charts.forEach((_, e) => ro.unobserve(e)); charts.clear(); untip(); todo = [];
     view.innerHTML = TABS.find(t => t[0] === tab)[3](); todo.forEach(f => f()); $('#demo').hidden = !S.demo; head();
-    document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) { scrollTo(0, 0); view.classList.remove('neu'); void view.offsetWidth; view.classList.add('neu'); }
+    document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === (tab === 'training' ? 'bewegung' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) { scrollTo(0, 0); view.classList.remove('neu'); void view.offsetWidth; view.classList.add('neu'); }
   }
-  function head() { const b = $('#sync'); b.hidden = S.demo; b.disabled = busy; b.classList.toggle('on', busy); $('#stand').textContent = S.demo || !S.last ? '' : busy ? 'Lädt …' : C.dkey(S.last) === today() ? lt(S.last) : short(C.dkey(S.last)); }
-  const go = t => { tab = t; ck = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); };
-  function real() { if (S.demo) { const g = S.goals; S = C.empty(); S.goals = { ...g, kg: null, cm: null }; mergeOwn(); idx = undefined; } }   // Beispiel nie mit echten Daten mischen
+  function head() { const b = $('#sync'); b.hidden = S.demo; b.disabled = busy; b.classList.toggle('on', busy); $('#stand').textContent = S.demo || !S.last ? '' : busy ? 'Lädt …' : C.dkey(S.last) === today() ? lt(S.last) : short(C.dkey(S.last)); if (act) paintTrain(); }
+  const go = t => { tab = t; ck = null; sel = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); };
+  function real() { if (S.demo) { const g = S.goals; S = C.empty(); S.goals = { ...g, kg: null, cm: null, age: null }; mergeOwn(); idx = undefined; } }   // Beispiel nie mit echten Daten mischen
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
 
@@ -305,14 +372,14 @@
     if (quiet && (!id || S.demo)) return;
     if (!id) { if (tab !== 'verbinden') go('verbinden'); toast('Trag zuerst deine Client-ID ein.'); return; }
     busy = true; head(); if (!quiet && tab === 'verbinden') render();
-    if (!await renew(id)) { busy = false; if (quiet) return head(); if (!navigator.onLine) { render(); return toast('Du bist offline.'); } X.login(id); return; }
+    if (!await renew(id)) { busy = false; if (quiet) return head(); if (!navigator.onLine) { render(); return toast('Du bist offline.'); } let ok = false; try { ok = await X.login(id); } catch (x) { toast(x.message); } if (ok) return sync(); render(); return; }
     try {
       const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total;
       if (none && quiet) { /* später noch einmal */ }
       else if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
       else {
         const see = idx !== undefined && idx < mains().length - 1 ? mains()[idx].d : null;
-        real(); C.merge(S, r.data); S.last = now(); idx = undefined; if (quiet && see) { const i = mains().findIndex(n => n.d === see); if (i >= 0) idx = i; } save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
+        real(); C.merge(S, r.data); S.last = now(); fillWork(); idx = undefined; if (quiet && see) { const i = mains().findIndex(n => n.d === see); if (i >= 0) idx = i; } save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
         report = { title: `${c} ${c === 1 ? 'Nacht' : 'Nächte'} geladen`, lines: r.failed.map(f => `${f.name} fehlt: ${f.msg}`) }; if (!quiet) toast(report.title + (r.failed.length ? `. Es fehlt: ${r.failed.map(f => f.name).join(', ')}` : '')); if (first && c) tab = 'nacht';
       }
     } catch (e) { if (!quiet) report = { err: true, title: 'Abruf fehlgeschlagen', lines: [e.message] }; } finally { busy = false; if (!quiet || calm()) render(); else head(); }
@@ -323,9 +390,15 @@
     paintNow(); const id = store.get(KEY + '-client'); if (PREVIEW || S.demo || !id || busy || beatBusy || document.visibilityState !== 'visible' || !navigator.onLine) return;
     if (!S.last || now() - S.last > 15 * C.MIN) return sync(true);
     beatBusy = true;
-    try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
+    try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); fillWork(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
   }
   setInterval(beat, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { noQuiet = false; beat(); } });
+
+  async function startLive() {
+      if (!X.bt()) return toast(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
+      const b = $('#liveBtn'); if (b) b.disabled = true;
+      try { toast('Suche dein Band …'); lv = []; const f = await X.pulse(v => { if (v > 0) { lv.push([now(), v]); lv = lv.filter(q => now() - q[0] < 5 * C.MIN); if (act) { const l = act.pts[act.pts.length - 1]; if (!l || now() - l[0] >= 5000) { act.pts.push([now(), v]); if (act.pts.length % 3 === 0) keepAct(); } } paintNow(); } }, () => { if (!stopLive) return; stopLive = null; toast('Verbindung zum Band getrennt.'); if (tab === 'puls' || tab === 'training') render(); }); stopLive = f; if (tab === 'puls' || tab === 'training') render(); } catch (x) { if (b && b.isConnected) b.disabled = false; toast(x.name === 'NotFoundError' ? 'Kein Band gewählt. Ist „Herzfrequenz teilen“ in Google Health an?' : 'Verbindung nicht möglich: ' + x.message); }
+  }
 
   document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -340,12 +413,16 @@
       const m = t => { const q = $('#scaleMsg'); if (q) q.textContent = t; }; if (!X.bt()) return m(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
       try { m('Waage auswählen …'); await X.scale(r => { m(`${nf(r.kg, 2)} kg ${r.stable ? '' : 'wird gemessen …'}`); if (r.stable) addW(r.kg, null, 'ble'); }, m); } catch (x) { m(x.name === 'NotFoundError' ? 'Keine Waage ausgewählt.' : 'Verbindung nicht möglich: ' + x.message); } return;
     }
+    if (d.kind) { kind = d.kind; return render(); } if ('work' in d) { sel = d.work || null; return render(true); }
+    if (b.id === 'wGo') { const a = $('#gAge') && $('#gAge').value.trim(); if (a) { const v = +a; if (!(v >= 10 && v <= 100)) return toast('Bitte ein Alter zwischen 10 und 100 eingeben.'); real(); S.goals.age = Math.round(v); } real(); save(); act = { type: kind, s: now(), pts: [] }; keepAct(); X.awake(true); render(true); if (!stopLive && X.bt() && !PREVIEW) startLive(); else beat(); return; }
+    if (b.id === 'wEnd') { if (b.dataset.sure) return endTrain(); b.dataset.sure = 1; b.textContent = 'Wirklich beenden?'; return setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Training beenden'; } }, 4000); }
+    if (b.id === 'wDel') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Wirklich löschen?'; return; } S.work = S.work.filter(w => w.id !== sel); sel = null; save(); render(true); return toast('Training gelöscht'); }
     if (b.id === 'liveBtn') {
-      if (stopLive) { const f = stopLive; stopLive = null; f(); return render(); }
-      if (!X.bt()) return toast(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
-      try { b.disabled = true; lv = []; const f = await X.pulse(v => { if (v > 0) { lv.push([now(), v]); lv = lv.filter(q => now() - q[0] < 5 * C.MIN); paintNow(); } }, () => { if (!stopLive) return; stopLive = null; toast('Verbindung zum Band getrennt.'); if (tab === 'puls') render(); }); stopLive = f; if (tab === 'puls') render(); } catch (x) { b.disabled = false; toast(x.name === 'NotFoundError' ? 'Kein Band gewählt. Ist „Herzfrequenz teilen“ in Google Health an?' : 'Verbindung nicht möglich: ' + x.message); } return;
-    }
+      if (stopLive) { const f = stopLive; stopLive = null; f(); return render(); } return startLive(); }
     if (b.id === 'copyUri' || b.id === 'copyScopes') { const uri = b.id === 'copyUri'; try { await navigator.clipboard.writeText(uri ? X.redirect() : X.SCOPES.join(', ')); toast(uri ? 'Adresse kopiert' : 'Rechte kopiert'); } catch { toast('Kopieren nicht erlaubt. Bitte markieren und kopieren.'); } return; }
+    if (b.id === 'chrome') return X.fetchChrome();
+    if (b.id === 'copySha') { try { await navigator.clipboard.writeText(b.dataset.v); toast('Kopiert'); } catch { toast('Bitte markieren und kopieren.'); } return; }
+    if (b.id === 'exp' && X.nat) return X.save(`somna-sicherung-${today()}.json`, JSON.stringify(S));
     if (b.id === 'exp') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `schlaf-sicherung-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
     if (b.id === 'imp') return $('#file').click();
     if (b.id === 'blank') { real(); save(); report = null; render(true); return toast('Beispieldaten ausgeblendet'); }
@@ -358,10 +435,16 @@
     if (!/^g[A-Z]/.test(t.id)) return; const v = dec(t.value), bad = m => { toast(m); render(); };
     if (t.id === 'gSleep') g.sleep = v; if (t.id === 'gWake') { if (C.parseClock(t.value) === null) return; g.wake = t.value; }
     if (t.id === 'gSteps') { const n = C.num(t.value.replace(/\D/g, '')); if (!n || n < 500 || n > 60000) return bad('Bitte 500 bis 60.000 Schritte.'); g.steps = n; }
-    if (t.id === 'gKg') { if (v !== null && (v < 20 || v > 300)) return bad('Bitte 20 bis 300 kg.'); g.kg = v; } if (t.id === 'gCm') { if (v !== null && (v < 100 || v > 230)) return bad('Bitte 100 bis 230 cm.'); g.cm = v; }
+    if (t.id === 'gKg') { if (v !== null && (v < 20 || v > 300)) return bad('Bitte 20 bis 300 kg.'); g.kg = v; } if (t.id === 'gAge') { if (v !== null && (v < 10 || v > 100)) return bad('Bitte 10 bis 100 Jahre.'); g.age = v === null ? null : Math.round(v); } if (t.id === 'gCm') { if (v !== null && (v < 100 || v > 230)) return bad('Bitte 100 bis 230 cm.'); g.cm = v; }
     save(); toast('Ziel gespeichert');
   });
   addEventListener('scroll', untip, { passive: true });
+  if (act) { if (S.demo) act = null; else X.awake(true); }
+  window.somnaBack = () => { if (ck) { stepCk(-1); return true; } if (tab === 'training' && (sel || !act)) { if (sel) { sel = null; render(true); } else go('bewegung'); return true; } if (tab === 'nacht') return false; go('nacht'); return true; };   // Zurück-Taste der Android-App
+  const got = X.takeChrome();
+  if (got) { try { const c = C.clean({ nights: [], ...got }), was = S.demo ? null : S; if (typeof got.client === 'string' && /^[\w-]+\.apps\.googleusercontent\.com$/.test(got.client)) store.set(KEY + '-client', got.client);
+    if (!was) { S = c; S.demo = false; } else { S.ans = { ...c.ans, ...was.ans }; S.notes = { ...c.notes, ...was.notes }; C.merge(S, { weight: c.weight }); } save(); tab = 'verbinden'; report = { title: 'Einträge übernommen', lines: ['Tippe jetzt auf „Mit Google verbinden“, dann lädt die App deine Nächte.'] }; } catch { report = { err: true, title: 'Übernahme fehlgeschlagen', lines: ['Bitte noch einmal versuchen.'] }; tab = 'verbinden'; } }
+  else if (X.nat && !store.get(KEY + '-client')) tab = 'verbinden';
   const ret = X.handleReturn(); if (ret && ret.error) { report = { err: true, title: 'Anmeldung nicht abgeschlossen', lines: [ret.error] }; tab = 'verbinden'; }
   const fromHash = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) { tab = h; return true; } };
   addEventListener('hashchange', () => { if (fromHash()) render(true); }); if (!ret) fromHash(); render();

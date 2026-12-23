@@ -11,14 +11,26 @@
   const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const keep = q => { loc.set('tok', q.get('access_token')); loc.set('exp', String(Date.now() + (+q.get('expires_in') || 3600) * 1000 - 60000)); };
 
-  function login(clientId) {
-    const state = rnd();
-    ses.set('state', state);
-    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', state }));
+  /* ---------- Android-App: Brücke zu MainActivity.java ----------
+     Nur diese Seite erreicht die Brücke. Anmelden läuft über Android selbst, ersatzweise über ein Chrome-Fenster, das hierher zurückspringt. */
+  const PKG = 'io.github.zvulpi.schlafundpuls', nat = window.SomnaApp || null, on = {}, tell = (t, o) => nat.postMessage(JSON.stringify({ t, ...o }));
+  if (nat) nat.onmessage = e => { const m = JSON.parse(e.data), f = on[m.t]; if (f) f(m); };
+  const back = q => `intent://zurueck?${q}#Intent;scheme=somna;package=${PKG};end`;   // geht nur an diese eine App
+  const natAuth = ask => new Promise(done => { const end = m => { clearTimeout(t); delete on.auth; done(m); }, t = ask ? 0 : setTimeout(end, 8000, {}); on.auth = m => { if (m.token) { loc.set('tok', m.token); loc.set('exp', String(Date.now() + 300000)); } end(m); }; tell('auth', { ask, scopes: SCOPES }); });
+  const save = (name, text) => tell('save', { name, text });
+  function fetchChrome() { const n = rnd(); loc.set('nonce', n); tell('open', { url: redirect() + '#uebergabe=' + n }); }
+  function takeChrome() { const q = new URLSearchParams(location.hash.slice(1)); if (!nat || !q.get('own')) return null; const ok = q.get('own') === loc.get('nonce'); loc.set('nonce', null); history.replaceState(null, '', location.pathname); try { return ok ? JSON.parse(q.get('d')) : null; } catch { return null; } }
+
+  /* Meldet an. true: Zugang ist sofort da. false: es geht auf einer Google-Seite weiter. */
+  async function login(clientId) {
+    if (nat) { const m = await natAuth(true); if (m.token) return true; if (m.cancel) throw new Error('Anmeldung abgebrochen.'); }
+    const state = (nat ? 'app' : '') + rnd(), go = u => { if (nat) { loc.set('state', state); tell('open', { url: u }); } else { ses.set('state', state); location.assign(u); } return false; };
+    return go('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', state }));
   }
   /* Anmeldung ohne Seitenwechsel erneuern, in einem unsichtbaren Rahmen. Klappt nur, wenn du bei Google angemeldet bist und schon zugestimmt hast. */
   let quiet = null;
   function silent(clientId) {
+    if (nat) return natAuth(false).then(m => !!m.token);
     return quiet = quiet || new Promise(done => {
       const state = rnd(), f = document.createElement('iframe'); f.hidden = true; f.setAttribute('aria-hidden', 'true');
       const end = ok => { removeEventListener('message', got); clearTimeout(t); f.remove(); quiet = null; done(ok); };
@@ -31,7 +43,7 @@
   /* Rückkehr von Google auswerten. Liefert null, {ok} oder {error}. */
   function handleReturn() {
     const q = new URLSearchParams(location.hash.slice(1)); if (!q.get('state')) return null;
-    const want = ses.get('state'); ses.set('state', null); history.replaceState(null, '', location.pathname);
+    const box = nat ? loc : ses, want = box.get('state'); box.set('state', null); history.replaceState(null, '', location.pathname);
     if (!want || q.get('state') !== want) return { error: 'Die Anmeldung konnte nicht zugeordnet werden. Bitte noch einmal starten.' };
     if (q.get('error')) return { error: q.get('error') === 'access_denied' ? 'Google hat den Zugriff nicht freigegeben. Entweder hast du abgebrochen, oder deine Adresse fehlt unter „Testnutzer“.' : 'Google meldet: ' + q.get('error') };
     keep(q);
@@ -61,6 +73,11 @@
     return { hr: C.fromHr(h.rollupDataPoints), days };
   }
 
+  /* Pulswerte eines Trainings, alle 15 Sekunden einer. Zeiten in Ortszeit wie überall in der App. */
+  async function span(s, e) { const o = C.toLocal(Date.now()) - Date.now(); return C.fromHr(await pages('rollupDataPoints', t => call('heart-rate/dataPoints:rollUp', { range: { startTime: new Date(s - o).toISOString(), endTime: new Date(e - o).toISOString() }, windowSize: '15s', pageSize: 10000, ...(t ? { pageToken: t } : {}) }))); }
+  /* Bildschirm während des Trainings anlassen */
+  let lock = null; async function awake(want) { if (nat) return tell('wach', { on: want }); try { if (want && !lock) { lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => { lock = null; }; } else if (!want && lock) await lock.release(); } catch { /* nicht erlaubt */ } }
+
   /* Holt alles. Fällt ein Datentyp aus, kommen die übrigen trotzdem an. */
   async function sync(days) {
     const today = C.dkey(C.toLocal(Date.now())), from = C.addDays(today, 1 - days), to = C.addDays(today, 1), two = C.addDays(today, -13), f2 = from > two ? from : two;
@@ -82,8 +99,15 @@
   }
 
   /* ---------- Bluetooth ---------- */
-  const bt = () => !!navigator.bluetooth;
+  const bt = () => !!nat || !!navigator.bluetooth;
+  /* Bluetooth über Android: kind ist 'hr' oder 'scale' */
+  const natBt = (kind, onData, onEnd) => new Promise((ok, no) => {
+    let up = false; const stop = () => { delete on[kind]; tell(kind, { on: false }); };
+    on[kind] = m => { if (m.data) { onData(m); if (!up) { up = true; ok(stop); } } else if (m.up) { up = true; ok(stop); } else if (m.end) { delete on[kind]; if (up) onEnd(m.end); else no(new Error(m.end)); } };
+    tell(kind, { on: true });
+  });
   async function scale(onReading, onState) {
+    if (nat) { let done = false, stop = null; const s = await natBt('scale', m => { if (done) return; const r = C.parseScale(m.svc, new DataView(Uint8Array.from(m.data.match(/../g), x => parseInt(x, 16)).buffer)); if (r && !r.gone) { onReading(r); if (r.stable) { done = true; if (stop) stop(); } } }, onState); stop = s; if (done) s(); else onState('Suche läuft. Stell dich barfuß auf die Waage.'); return s; }
     const pairs = [[0x181B, 0x2A9C], [0x181D, 0x2A9D]];
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [0x181B] }, { services: [0x181D] }, { namePrefix: 'MIBFS' }, { namePrefix: 'MIBCS' }, { namePrefix: 'MI_SCALE' }, { namePrefix: 'MI SCALE' }], optionalServices: [0x181B, 0x181D] });
     const abort = new AbortController(); let done = false;
@@ -100,11 +124,12 @@
     return stop;
   }
   async function pulse(onBpm, onEnd) {
+    if (nat) return natBt('hr', m => onBpm(+m.data), onEnd);
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['heart_rate'] }] });
     dev.addEventListener('gattserverdisconnected', onEnd);
     const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; onBpm(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1)); });
     await ch.startNotifications(); return () => dev.gatt.disconnect();
   }
-  window.Sources = { SCOPES, login, silent, live, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
+  window.Sources = { PKG, SCOPES, nat, back, save, fetchChrome, takeChrome, login, silent, live, span, awake, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
 })();

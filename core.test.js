@@ -85,3 +85,12 @@ test('Nachtpuls: Mittel je Phase und Vergleich', () => {
   A.ok(h.by.D > 30 && h.by.R > 30 && h.usual > 30 && h.low <= h.avg && h.text.length === 2);
   A.equal(C.pulseNight({ ...S, hr: [] }, N[N.length - 1]), null);
 });
+test('Training: Zonen, Lücken und Ergänzung', () => {
+  const S = C.empty(); S.goals.age = 30; S.days['2026-11-01'] = { rhr: 60 };
+  const Z = C.zones(S); A.deepEqual([Z.max, ...Z.lo], [187, 60, 111, 136, 168]); A.deepEqual([80, 111, 140, 170].map(Z.of), [0, 1, 2, 3]);
+  const s = Date.UTC(2026, 10, 1, 18), at = (a, b, v) => Array.from({ length: (b - a) * 6 }, (_, i) => [s + a * 6e4 + i * 1e4, v]);
+  const w = { id: 'a', type: 'Laufen', s, e: s + 30 * 6e4, pts: [...at(0, 10, 90), ...at(20, 30, 150)] }, r = C.workout(S, w);
+  A.ok(Math.abs(r.zones[0].min - 11) < 0.3 || Math.abs(r.zones[0].min - 10) < 0.3); A.ok(Math.abs(r.zones[2].min - 10) < 0.3); A.ok(r.cover < 0.75); A.equal(r.azm, 20);
+  w.pts = C.fillPts(w.pts, at(0, 30, 120), w.s, w.e); const q = C.workout(S, w); A.ok(q.cover > 0.98); A.ok(q.zones[1].min > 9); A.ok(C.workText(S, w, q).length >= 1);
+  const c = C.clean(JSON.parse(JSON.stringify({ ...S, work: [w, { s: 5, e: 1 }, { ...w, type: '<b>' }] }))); A.equal(c.work.length, 2); A.equal(c.work[1].type, 'Anderes');
+});

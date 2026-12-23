@@ -42,7 +42,7 @@
     { k: 'wecker', p: 'morgen', q: 'Wie bist du aufgewacht?', o: ['Von selbst', 'Durch den Wecker', 'Geweckt worden'], c: [[[1], 'Vom Wecker geweckt']] },
     { k: 'krank', p: 'morgen', q: 'Fühlst du dich krank?', o: ['Nein', 'Etwas', 'Ja'], c: [[[1, 2], 'Krank gefühlt']] }];
 
-  const empty = () => ({ v: 1, demo: false, last: null, nights: [], days: {}, hr: [], sh: [], weight: [], ans: {}, notes: {}, goals: { sleep: 480, steps: 8000, wake: '07:00', kg: null, cm: null } });
+  const empty = () => ({ v: 1, demo: false, last: null, nights: [], days: {}, hr: [], sh: [], weight: [], work: [], ans: {}, notes: {}, goals: { sleep: 480, steps: 8000, wake: '07:00', kg: null, cm: null, age: null } });
 
   /* ---------- Kennzahlen einer Nacht ---------- */
   const stageMin = n => { const o = { W: 0, R: 0, L: 0, D: 0 }; n.st.forEach(s => { o[s[0]] += s[2]; }); return o; };
@@ -69,6 +69,36 @@
       h.pos < 0.35 ? 'Der Tiefpunkt kam früh, dein Körper ist schnell zur Ruhe gekommen.' : h.pos > 0.75 ? 'Der Tiefpunkt kam erst gegen Ende. Dein Körper hat lange gebraucht, um herunterzufahren.' : 'Der Tiefpunkt lag in der Mitte der Nacht, das ist ein ruhiger Verlauf.'];
     return { ...h, by: Object.fromEntries(Object.entries(by).filter(e => e[1].length).map(([k, v]) => [k, avg(v)])), usual, delta: d, text };
   }
+
+  /* ---------- Training: Pulszonen nach Karvonen, dieselben Grenzen wie bei Fitbit ----------
+     Anteil der Spanne zwischen Ruhepuls und Maximalpuls. Maximalpuls geschätzt mit 208 − 0,7 × Alter. */
+  const ZONES = [['Leicht', 'L', 0], ['Moderat', 'R', 0.4], ['Intensiv', 'D', 0.6], ['Spitze', 'W', 0.85]], WORK = ['Laufen', 'Gehen', 'Radfahren', 'Krafttraining', 'Ballsport', 'Anderes'];
+  function zones(S) {
+    const k = Object.keys(S.days).filter(d => num(S.days[d].rhr) !== null).sort().slice(-7), rhr = k.length ? med(k.map(d => S.days[d].rhr)) : 60, max = Math.round(208 - 0.7 * (S.goals.age || 30)), lo = ZONES.map(z => Math.round(rhr + z[2] * (max - rhr)));
+    return { rhr, max, lo, of: v => v >= lo[3] ? 3 : v >= lo[2] ? 2 : v >= lo[1] ? 1 : 0 };
+  }
+  /* Farbige Abschnitte und Zeit je Zone. Lücken über 90 Sekunden zählen nicht. */
+  function workout(S, w) {
+    const Z = zones(S), P = w.pts, seg = [], z = ZONES.map(() => ({ ms: 0, x: 0 })); let ms = 0, x = 0;
+    P.forEach((p, i) => {
+      const q = P[i + 1], end = q ? q[0] : Math.min(w.e, p[0] + 60000), d = end - p[0]; if (d <= 0 || d > 90000) return;
+      const k = Z.of(p[1]), l = seg[seg.length - 1]; z[k].ms += d; z[k].x += d * p[1]; ms += d; x += d * p[1];
+      if (l && l[2] === k && l[1] === p[0]) l[1] = end; else seg.push([p[0], end, k]);
+    });
+    const half = P.length > 20 ? [P.slice(0, P.length >> 1), P.slice(P.length >> 1)].map(h => avg(h.map(p => p[1]))) : null;
+    return { Z, seg, ms, cover: clamp(ms / Math.max(1, w.e - w.s)), avg: ms ? x / ms : null, top: P.length ? Math.max(...P.map(p => p[1])) : null, zones: z.map(o => ({ min: o.ms / MIN, avg: o.ms ? o.x / o.ms : null })), azm: Math.round(z[1].ms / MIN + 2 * (z[2].ms + z[3].ms) / MIN), drift: half ? Math.round(half[1] - half[0]) : null };
+  }
+  function workText(S, w, r) {
+    if (!r.ms) return ['Noch keine Pulswerte. Sie kommen nach, sobald dein Band mit Google Health synchronisiert hat.'];
+    const o = [], k = r.zones.reduce((b, q, i) => q.min > r.zones[b].min ? i : b, 0);
+    o.push(['Ein lockeres Training, gut zur Erholung.', 'Du warst meist im moderaten Bereich. Das stärkt die Grundlagenausdauer.', 'Du warst meist im intensiven Bereich. Das verbessert deine Fitness, braucht aber danach Erholung.', 'Du warst meist nah an deiner Grenze. Plane danach mindestens einen ruhigen Tag ein.'][k]);
+    if (r.drift !== null && r.drift >= 8) o.push(`In der zweiten Hälfte lag dein Puls ${r.drift} Schläge höher. Bei gleichem Tempo spricht das für Ermüdung, Wärme oder zu wenig Trinken.`);
+    const b = S.work.filter(q => q.id !== w.id && q.type === w.type && q.s < w.s).slice(-5).map(q => workout(S, q)).filter(q => q.cover > 0.5).map(q => q.avg); if (b.length >= 2 && Math.abs(r.avg - avg(b)) >= 4) o.push(`Dein Schnitt lag ${Math.round(Math.abs(r.avg - avg(b)))} Schläge ${r.avg > avg(b) ? 'höher' : 'niedriger'} als bei deinen letzten Einheiten dieser Art.`);
+    const h = new Date(w.e).getUTCHours(); if ((h >= 21 || h < 4) && r.zones[2].min + r.zones[3].min >= 10) o.push('Intensives Training so spät kann das Einschlafen verzögern.');
+    return o;
+  }
+  /* Nachgelieferte Werte einfügen, wo live nichts gemessen wurde */
+  const fillPts = (a, b, s, e) => [...a, ...b.filter(p => p[0] >= s && p[0] <= e && !a.some(q => Math.abs(q[0] - p[0]) < 20000)).map(p => [p[0], p[1]])].sort((p, q) => p[0] - q[0]);
 
   const prior = (S, n, k) => S.nights.filter(x => !x.nap && x.d < n.d && dms(n.d) - dms(x.d) <= k * DAY);
 
@@ -332,10 +362,11 @@
     Object.keys(o.days || {}).filter(isKey).forEach(k => { const t = {}; ['steps', 'km', 'kcal', 'azm', 'rhr', 'hrv', 'spo2', 'rr', 'temp'].forEach(f => { const v = num((o.days[k] || {})[f]); if (v !== null) t[f] = v; }); S.days[k] = t; });
     S.hr = arr(o.hr).filter(Array.isArray).map(h => [+h[0] || 0, +h[1] || 0, num(h[2]), num(h[3])]); S.sh = arr(o.sh).filter(Array.isArray).map(h => [+h[0] || 0, +h[1] || 0]);
     S.weight = arr(o.weight).filter(w => w && num(w.kg) && num(w.t)).map(w => ({ id: String(w.id).replace(/[^\w-]/g, ''), t: +w.t, kg: +w.kg, fat: num(w.fat), src: ['google', 'ble', 'hand'].includes(w.src) ? w.src : 'hand' }));
+    S.work = arr(o.work).filter(w => w && num(w.s) && num(w.e) > num(w.s)).map(w => ({ id: String(w.id).replace(/[^\w-]/g, ''), type: WORK.includes(w.type) ? w.type : 'Anderes', s: +w.s, e: +w.e, full: !!w.full, pts: arr(w.pts).filter(p => Array.isArray(p) && num(p[0]) && num(p[1]) > 0).map(p => [+p[0], +p[1]]) }));
     const put = (k, q, v) => { (S.ans[k] = S.ans[k] || {})[q] = v; };
     Object.keys(o.ans || {}).filter(isKey).forEach(k => { const a = o.ans[k] || {}; QS.forEach(q => { const v = num(a[q.k]); if (q.o && Number.isInteger(v) && v >= 0 && v < q.o.length) put(k, q.k, v); }); if (parseClock(a.wake) !== null) put(k, 'wake', a.wake); const g = num(a.grad); if (g !== null && g >= 0 && g <= 45) put(k, 'grad', g); });
     Object.keys(o.notes || {}).filter(isKey).forEach(k => { if (typeof o.notes[k] === 'string' && o.notes[k]) S.notes[k] = o.notes[k].slice(0, 1000); });
-    const g = o.goals || {}; S.goals = { sleep: clamp(num(g.sleep) || 480, 240, 720), steps: clamp(num(g.steps) || 8000, 500, 60000), wake: parseClock(g.wake) !== null ? g.wake : '07:00', kg: num(g.kg), cm: num(g.cm) };
+    const g = o.goals || {}; S.goals = { sleep: clamp(num(g.sleep) || 480, 240, 720), steps: clamp(num(g.steps) || 8000, 500, 60000), wake: parseClock(g.wake) !== null ? g.wake : '07:00', kg: num(g.kg), cm: num(g.cm), age: num(g.age) >= 10 && num(g.age) <= 100 ? Math.round(num(g.age)) : null };
     return S;
   }
 
@@ -372,10 +403,11 @@
       }
       if (i < 8) { const W = Array.from({ length: 24 }, (_, h) => dms(d) + h * 60 * MIN > nowLocal || h < 7 || h > 22 ? 0 : (0.3 + R()) * ([8, 12, 17, 18].includes(h) ? 2.6 : 1)), z = sum(W) || 1; W.forEach((x, h) => S.sh.push([dms(d) + h * 60 * MIN, Math.round(steps * x / z)])); }
     }
-    S.hr.sort((a, b) => a[0] - b[0]);
+    S.hr.sort((a, b) => a[0] - b[0]); S.goals.age = 30;
+    [[8, 'Laufen', 32, 138], [5, 'Krafttraining', 45, 112], [2, 'Laufen', 35, 142]].forEach(([i, type, m, c]) => { const s = dms(addDays(today, -i)) + 18 * 60 * MIN, pts = []; for (let t = 0; t <= m * 60; t += 15) { const q = t / m / 60; pts.push([s + t * 1000, Math.round(N(80 + (c - 80) * Math.min(1, q * 7) + 24 * q * Math.max(0, Math.sin(q * (type === 'Laufen' ? 14 : 40))) - (q > 0.92 ? (q - 0.92) * 400 : 0), 2))]); } S.work.push({ id: 'd' + i, type, s, e: s + m * MIN, full: true, pts }); });
     return S;
   }
 
-  const api = { MIN, DAY, QS, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { MIN, DAY, QS, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
