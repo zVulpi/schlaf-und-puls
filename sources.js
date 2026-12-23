@@ -106,9 +106,9 @@
   /* ---------- Bluetooth ---------- */
   const bt = () => !!nat || !!navigator.bluetooth;
   /* Bluetooth über Android: kind ist 'hr' oder 'scale' */
-  const natBt = (kind, onData, onEnd) => new Promise((ok, no) => {
+  const natBt = (kind, onData, onEnd, onWait) => new Promise((ok, no) => {
     let up = false; const stop = () => { delete on[kind]; tell(kind, { on: false }); };
-    on[kind] = m => { if (m.data) { onData(m); if (!up) { up = true; ok(stop); } } else if (m.up) { up = true; ok(stop); } else if (m.end) { delete on[kind]; if (up) onEnd(m.end); else no(new Error(m.end)); } };
+    on[kind] = m => { if (m.wait) { if (onWait) onWait(); } else if (m.data) { onData(m); if (!up) { up = true; ok(stop); } } else if (m.up) { up = true; ok(stop); } else if (m.end) { delete on[kind]; if (up) onEnd(m.end); else no(new Error(m.end)); } };
     tell(kind, { on: true });
   });
   async function scale(onReading, onState) {
@@ -128,8 +128,8 @@
     onState('Verbunden. Stell dich barfuß auf die Waage.'); setTimeout(() => { if (!done) { stop(); onState('Keine Messung empfangen. Dieses Modell sendet vielleicht anders, dann nimm den Weg über Health Connect.'); } }, 60000);
     return stop;
   }
-  async function pulse(onBpm, onEnd) {
-    if (nat) return natBt('hr', m => onBpm(+m.data), onEnd);
+  async function pulse(onBpm, onEnd, onWait) {
+    if (nat) return natBt('hr', m => onBpm(+m.data), onEnd, onWait);
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: ['heart_rate'] }] });
     dev.addEventListener('gattserverdisconnected', onEnd);
     const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');

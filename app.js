@@ -302,6 +302,7 @@
   }
   const lastRhr = () => { const k = Object.keys(S.days).sort().reverse().find(d => C.num(S.days[d].rhr) !== null); return k ? S.days[k].rhr : null; };
   function nowText(p) {
+    if (stopLive && waiting && !(p && p.live)) return 'Verbindung kurz weg, Somna verbindet neu …';
     if (!p) return stopLive ? 'Verbunden, warte auf den ersten Wert …' : 'Noch kein Wert da.';
     const r = lastRhr(), d = r ? Math.round(p.v - r) : null, age = p.live ? 'Live vom Band' : p.min < 2 ? 'Gerade eben' : p.min < 90 ? `Vor ${p.min} Minuten` : p.min < 1440 ? `Vor ${Math.round(p.min / 60)} Stunden` : 'Älter als ein Tag';
     return age + (d === null ? '' : d <= 5 ? `, nahe deinem Ruhepuls von ${Math.round(r)}` : `, ${d} über deinem Ruhepuls von ${Math.round(r)}`);
@@ -322,7 +323,7 @@
     });
     return `<section class="first"><h1>Puls jetzt</h1><div class="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21C5 15.500 2.500 12 2.500 8.500A5 5 0 0 1 12 6.300 5 5 0 0 1 21.500 8.500C21.500 12 19 15.500 12 21z"/></svg><span class="bpm" id="bpm"></span><span class="dim">Schläge<br>pro Minute</span></div><p id="bpmT"></p><div id="lvc" hidden style="margin-top:14px"></div>
       <div class="row" style="margin-top:18px"><button id="liveBtn" class="${stopLive ? '' : 'primary'}">${stopLive ? 'Live-Puls beenden' : 'Live-Puls starten'}</button></div>
-      <details style="margin-top:8px"><summary>So klappt der Live-Puls</summary><p class="dim">Öffne die Google-Health-App, tippe oben auf „Verbindungen“, wähle dein Fitbit und dann „Herzfrequenz teilen“. Halte das Band ans Handy, komm hierher zurück und tippe auf „Live-Puls starten“. Das Teilen kostet Akku, beende es danach wieder.</p></details></section>
+      <details style="margin-top:8px"><summary>So klappt der Live-Puls</summary><p class="dim">${X.nat ? 'Einmal einrichten: Öffne in Google Health „Verbindungen“, dein Fitbit und „Herzfrequenz teilen“. Gibt es dort „Immer sichtbar“, schalte es ein. Dann muss Google Health nicht mehr offen sein. Hat es einmal geklappt, verbindet sich Somna in diesem Bereich von selbst und nach Abbrüchen neu. Teilen kostet etwas Akku am Band.' : 'Öffne die Google-Health-App, tippe oben auf „Verbindungen“, wähle dein Fitbit und dann „Herzfrequenz teilen“. Halte das Band ans Handy, komm hierher zurück und tippe auf „Live-Puls starten“. Das Teilen kostet Akku, beende es danach wieder.'}</p></details></section>
       <section><div class="row between"><h2 style="margin:0">Puls im Schlaf</h2>${n ? `<div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
       ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}</div><div id="pn" style="margin-top:20px"></div>${split(['D', 'R', 'L', 'W'].map(q => [PN2[q], q === 'W' ? '#eef4f1' : `var(--${q})`, C.stageMin(n)[q], h.by[q]]))}` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
       ${tr.length > 2 ? '<p class="cap">Mittlerer Nachtpuls der letzten Nächte</p><div id="pt"></div>' : ''}</section>
@@ -358,7 +359,7 @@
     document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === (tab === 'training' ? 'bewegung' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) { scrollTo(0, 0); view.classList.remove('neu'); void view.offsetWidth; view.classList.add('neu'); }
   }
   function head() { const b = $('#sync'); b.hidden = S.demo; b.disabled = busy; b.classList.toggle('on', busy); $('#stand').textContent = S.demo || !S.last ? '' : busy ? 'Lädt …' : C.dkey(S.last) === today() ? lt(S.last) : short(C.dkey(S.last)); if (act) paintTrain(); }
-  const go = t => { tab = t; ck = null; sel = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); };
+  const go = t => { tab = t; ck = null; sel = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); if (t === 'puls') autoLive(); };
   function real() { if (S.demo) { const g = S.goals; S = C.empty(); S.goals = { ...g, kg: null, cm: null, age: null }; mergeOwn(); idx = undefined; } }   // Beispiel nie mit echten Daten mischen
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
@@ -392,12 +393,21 @@
     beatBusy = true;
     try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); fillWork(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
   }
-  setInterval(beat, 60000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { noQuiet = false; beat(); } });
+  setInterval(beat, 60000); document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { noQuiet = false; beat(); autoLive(); }
+    else if (X.nat && stopLive && !act) { const f = stopLive; stopLive = null; f(); if (tab === 'puls') render(); }   // im Hintergrund den Akku des Bands schonen
+  });
 
-  async function startLive() {
+  /* auto: ohne Tippen und ohne Meldungen, nur wenn es zuletzt geklappt hat */
+  let linking = false, waiting = false; const AUTO = KEY + '-live', wantLive = () => !!X.nat && store.get(AUTO) === '1';
+  function autoLive() { if (wantLive() && !stopLive && !linking && document.visibilityState === 'visible' && (tab === 'puls' || act)) startLive(true); }
+  async function startLive(auto) {
+    if (linking) return; linking = true; try { await link(auto); } finally { linking = false; }
+  }
+  async function link(auto) {
       if (!X.bt()) return toast(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
       const b = $('#liveBtn'); if (b) b.disabled = true;
-      try { toast('Suche dein Band …'); lv = []; const f = await X.pulse(v => { if (v > 0) { lv.push([now(), v]); lv = lv.filter(q => now() - q[0] < 5 * C.MIN); if (act) { const l = act.pts[act.pts.length - 1]; if (!l || now() - l[0] >= 5000) { act.pts.push([now(), v]); if (act.pts.length % 3 === 0) keepAct(); } } paintNow(); } }, () => { if (!stopLive) return; stopLive = null; toast('Verbindung zum Band getrennt.'); if (tab === 'puls' || tab === 'training') render(); }); stopLive = f; if (tab === 'puls' || tab === 'training') render(); } catch (x) { if (b && b.isConnected) b.disabled = false; toast(x.name === 'NotFoundError' ? 'Kein Band gewählt. Ist „Herzfrequenz teilen“ in Google Health an?' : 'Verbindung nicht möglich: ' + x.message); }
+      try { if (!auto) toast('Verbinde mit deinem Band …'); lv = []; const f = await X.pulse(v => { if (v > 0) { waiting = false; lv.push([now(), v]); lv = lv.filter(q => now() - q[0] < 5 * C.MIN); if (act) { const l = act.pts[act.pts.length - 1]; if (!l || now() - l[0] >= 5000) { act.pts.push([now(), v]); if (act.pts.length % 3 === 0) keepAct(); } } paintNow(); } }, () => { if (!stopLive) return; stopLive = null; waiting = false; toast('Verbindung zum Band getrennt.'); if (tab === 'puls' || tab === 'training') render(); }, () => { waiting = true; paintNow(); }); stopLive = f; waiting = false; store.set(AUTO, '1'); if (tab === 'puls' || tab === 'training') render(); } catch (x) { if (b && b.isConnected) b.disabled = false; if (!auto) toast(X.nat ? x.message : x.name === 'NotFoundError' ? 'Kein Band gewählt. Ist „Herzfrequenz teilen“ in Google Health an?' : 'Verbindung nicht möglich: ' + x.message); }
   }
 
   document.addEventListener('click', async e => {
@@ -418,7 +428,7 @@
     if (b.id === 'wEnd') { if (b.dataset.sure) return endTrain(); b.dataset.sure = 1; b.textContent = 'Wirklich beenden?'; return setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Training beenden'; } }, 4000); }
     if (b.id === 'wDel') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Wirklich löschen?'; return; } S.work = S.work.filter(w => w.id !== sel); sel = null; save(); render(true); return toast('Training gelöscht'); }
     if (b.id === 'liveBtn') {
-      if (stopLive) { const f = stopLive; stopLive = null; f(); return render(); } return startLive(); }
+      if (stopLive) { const f = stopLive; stopLive = null; store.set(AUTO, ''); f(); return render(); } return startLive(); }
     if (b.id === 'copyUri' || b.id === 'copyScopes') { const uri = b.id === 'copyUri'; try { await navigator.clipboard.writeText(uri ? X.redirect() : X.SCOPES.join(', ')); toast(uri ? 'Adresse kopiert' : 'Rechte kopiert'); } catch { toast('Kopieren nicht erlaubt. Bitte markieren und kopieren.'); } return; }
     if (b.id === 'chrome') return X.fetchChrome();
     if (b.id === 'andTry') {
@@ -454,5 +464,6 @@
   const fromHash = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) { tab = h; return true; } };
   addEventListener('hashchange', () => { if (fromHash()) render(true); }); if (!ret) fromHash(); render();
   if (!PREVIEW && (ret ? ret.ok : !S.demo)) sync(!ret).then(() => beat()).then(() => { if (ret && ret.missing) toast('Nicht alle Rechte waren angehakt. Es fehlen darum Daten.'); });
+  autoLive();
   if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
