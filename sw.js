@@ -1,5 +1,5 @@
 // Zuerst Netz, sonst Zwischenspeicher: Updates kommen sofort an, offline läuft die App weiter.
-const C = 'schlaf-6', F = ['./', 'index.html', 'style.css', 'core.js', 'sources.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-512.png', 'fonts/gabarito-latin-wght-normal.woff2', 'fonts/figtree-latin-wght-normal.woff2'];
+const C = 'schlaf-7', F = ['./', 'index.html', 'style.css', 'core.js', 'sources.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-512.png', 'fonts/gabarito-latin-wght-normal.woff2', 'fonts/figtree-latin-wght-normal.woff2'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(F))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('schlaf-') && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

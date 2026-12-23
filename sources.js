@@ -15,18 +15,23 @@
      Nur diese Seite erreicht die Brücke. Anmelden läuft über Android selbst, ersatzweise über ein Chrome-Fenster, das hierher zurückspringt. */
   const PKG = 'io.github.zvulpi.schlafundpuls', nat = window.SomnaApp || null, on = {}, tell = (t, o) => nat.postMessage(JSON.stringify({ t, ...o }));
   if (nat) nat.onmessage = e => { const m = JSON.parse(e.data), f = on[m.t]; if (f) f(m); };
+  const mail = v => { if (v !== undefined) loc.set('mail', v || null); return loc.get('mail') || ''; }, hint = () => mail() ? { login_hint: mail() } : {};   // liegt nur auf dem Gerät und geht nur an Google
   const back = q => `intent://zurueck?${q}#Intent;scheme=somna;package=${PKG};end`;   // geht nur an diese eine App
-  const natAuth = ask => new Promise(done => { const end = m => { clearTimeout(t); delete on.auth; done(m); }, t = ask ? 0 : setTimeout(end, 8000, {}); on.auth = m => { if (m.token) { loc.set('tok', m.token); loc.set('exp', String(Date.now() + 300000)); } end(m); }; tell('auth', { ask, scopes: SCOPES }); });
+  const natAuth = ask => new Promise(done => { const end = m => { clearTimeout(t); delete on.auth; done(m); }, t = ask ? 0 : setTimeout(end, 8000, {}); on.auth = m => { if (m.token) { loc.set('tok', m.token); loc.set('exp', String(Date.now() + 300000)); } end(m); }; tell('auth', { ask, scopes: SCOPES, account: mail() }); });
   const save = (name, text) => tell('save', { name, text });
   function fetchChrome() { const n = rnd(); loc.set('nonce', n); tell('open', { url: redirect() + '#uebergabe=' + n }); }
   function takeChrome() { const q = new URLSearchParams(location.hash.slice(1)); if (!nat || !q.get('own')) return null; const ok = q.get('own') === loc.get('nonce'); loc.set('nonce', null); history.replaceState(null, '', location.pathname); try { return ok ? JSON.parse(q.get('d')) : null; } catch { return null; } }
 
   /* Meldet an. true: Zugang ist sofort da. false: es geht auf einer Google-Seite weiter. */
   async function login(clientId) {
-    if (nat) { const m = await natAuth(true); if (m.token) return true; if (m.cancel) throw new Error('Anmeldung abgebrochen.'); }
+    // Ohne Android-Client im Google-Projekt scheitert dieser Weg immer. Dann nicht jedes Mal erst nach dem Konto fragen.
+    if (nat && loc.get('android') !== 'nein') { const m = await natAuth(true); if (m.token) { loc.set('android', 'ja'); return true; } if (m.cancel) throw new Error('Anmeldung abgebrochen.'); if (loc.get('android') !== 'ja') loc.set('android', 'nein'); }
     const state = (nat ? 'app' : '') + rnd(), go = u => { if (nat) { loc.set('state', state); tell('open', { url: u }); } else { ses.set('state', state); location.assign(u); } return false; };
-    return go('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', state }));
+    return go('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', ...hint(), state }));
   }
+  /* Prüft nach dem Einrichten, ob die Anmeldung über Android klappt */
+  async function tryAndroid() { const m = await natAuth(true); if (m.token) loc.set('android', 'ja'); return m; }
+  const android = () => loc.get('android') === 'ja';
   /* Anmeldung ohne Seitenwechsel erneuern, in einem unsichtbaren Rahmen. Klappt nur, wenn du bei Google angemeldet bist und schon zugestimmt hast. */
   let quiet = null;
   function silent(clientId) {
@@ -36,7 +41,7 @@
       const end = ok => { removeEventListener('message', got); clearTimeout(t); f.remove(); quiet = null; done(ok); };
       const got = e => { if (e.source !== f.contentWindow || e.origin !== location.origin || typeof e.data !== 'string') return; const q = new URLSearchParams(e.data.slice(1)); if (q.get('state') !== state) return; if (q.get('access_token')) { keep(q); end(true); } else end(false); };
       const t = setTimeout(end, 7000, false); addEventListener('message', got);
-      f.src = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', prompt: 'none', state });
+      f.src = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: clientId, redirect_uri: redirect(), response_type: 'token', scope: SCOPES.join(' '), include_granted_scopes: 'true', ...hint(), prompt: 'none', state });
       document.body.append(f);
     });
   }
@@ -131,5 +136,5 @@
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; onBpm(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1)); });
     await ch.startNotifications(); return () => dev.gatt.disconnect();
   }
-  window.Sources = { PKG, SCOPES, nat, back, save, fetchChrome, takeChrome, login, silent, live, span, awake, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
+  window.Sources = { PKG, mail, tryAndroid, android, SCOPES, nat, back, save, fetchChrome, takeChrome, login, silent, live, span, awake, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
 })();
