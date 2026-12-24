@@ -22,25 +22,34 @@
   const dur = min => { min = Math.round(min); const h = Math.floor(min / 60), m = min % 60; return h ? `${h} Std${m ? ` ${m} Min` : ''}` : `${m} Min`; };
 
   /* ---------- Fragen des Check-ins ----------
-     p: abends/morgens, o: Antworten, c: welche Antworten als Faktor verglichen werden, x: Zusatzfeld */
+     p: abends/morgens, o: Antworten, v: gespeicherte Werte dazu (sonst 0, 1, 2 …), c: welche Antworten als Faktor verglichen werden, x: Zusatzfeld
+     Zwischenstufen sind halbe Schritte. Ältere Antworten mit 0, 1 und 2 behalten so ihre Bedeutung. alt: Text für Werte, die es nicht mehr zur Auswahl gibt */
+  const H5 = [0, 0.5, 1, 1.5, 2];
+  /* Abstand zwischen letztem Essen und Schlafen: gespeichert wird die Mitte in Stunden */
+  const ESSH = [[0.5, 'Unter 1 Std'], [1.5, '1 bis 2 Std'], [2.5, '2 bis 3 Std'], [3.5, '3 bis 4 Std'], [5, 'Über 4 Std']];
+  const late = A => A.essvor > 0 ? (num(A.essh) === null ? null : A.essh < 3) : A.essvor === 0 ? false : num(A.spaetessen) === null ? null : A.spaetessen === 2;
   const QS = [
     { k: 'wake', p: 'abend', q: 'Wann musst du morgen aufstehen?', type: 'time', always: 1 },
-    { k: 'stress', p: 'abend', q: 'Wie stressig war dein Tag?', o: ['Ruhig', 'Normal', 'Stressig'], c: [[[2], 'Stressiger Tag']] },
-    { k: 'gedanken', p: 'abend', q: 'Beschäftigt dich gerade etwas?', o: ['Nein', 'Ein bisschen', 'Ja, sehr'], c: [[[2], 'Kopf war voll']], x: 'note' },
-    { k: 'trinken', p: 'abend', q: 'Hast du heute genug getrunken?', o: ['Zu wenig', 'Genug', 'Sehr viel'], c: [[[0], 'Zu wenig getrunken']] },
-    { k: 'essen', p: 'abend', q: 'Hast du heute genug gegessen?', o: ['Zu wenig', 'Genau richtig', 'Zu viel'], c: [[[0], 'Zu wenig gegessen'], [[2], 'Zu viel gegessen']] },
-    { k: 'spaetessen', p: 'abend', q: 'Wann war deine letzte große Mahlzeit?', o: ['Vor 19 Uhr', '19 bis 21 Uhr', 'Nach 21 Uhr'], c: [[[2], 'Nach 21 Uhr gegessen']] },
-    { k: 'koffein', p: 'abend', q: 'Wann hattest du zuletzt Koffein?', o: ['Gar nicht', 'Vor 14 Uhr', 'Nach 14 Uhr'], c: [[[2], 'Koffein nach 14 Uhr']] },
-    { k: 'alkohol', p: 'abend', q: 'Hast du Alkohol getrunken?', o: ['Nein', 'Ein Glas', 'Mehr'], c: [[[1, 2], 'Alkohol']] },
-    { k: 'sport', p: 'abend', q: 'Hast du Sport gemacht?', o: ['Nein', 'Tagsüber', 'Am Abend'], c: [[[1], 'Sport am Tag'], [[2], 'Sport am Abend']] },
+    { k: 'stress', p: 'abend', q: 'Wie stressig war dein Tag?', o: ['Ruhig', 'Eher ruhig', 'Normal', 'Eher stressig', 'Stressig'], v: H5, c: [[[1.5, 2], 'Stressiger Tag']] },
+    { k: 'gedanken', p: 'abend', q: 'Beschäftigt dich gerade etwas?', o: ['Nein', 'Kaum', 'Ein bisschen', 'Ziemlich', 'Ja, sehr'], v: H5, c: [[[1.5, 2], 'Kopf war voll']], x: 'note' },
+    { k: 'trinken', p: 'abend', q: 'Hast du heute genug getrunken?', o: ['Zu wenig', 'Eher wenig', 'Genug', 'Eher viel', 'Sehr viel'], v: H5, c: [[[0, 0.5], 'Zu wenig getrunken']] },
+    { k: 'essen', p: 'abend', q: 'Hast du heute genug gegessen?', o: ['Zu wenig', 'Eher wenig', 'Genau richtig', 'Eher viel', 'Zu viel'], v: H5, c: [[[0, 0.5], 'Zu wenig gegessen'], [[1.5, 2], 'Zu viel gegessen']] },
+    { k: 'spaetessen', p: 'abend', q: 'Wann war deine letzte große Mahlzeit?', o: ['Vor 19 Uhr', '19 bis 21 Uhr', 'Nach 21 Uhr'], old: 1 },   // ersetzt durch essvor, alte Antworten zählen weiter
+    { k: 'koffein', p: 'abend', q: 'Wann hattest du zuletzt Koffein?', o: ['Gar nicht', 'Vormittags', '12 bis 14 Uhr', '14 bis 17 Uhr', 'Nach 17 Uhr'], v: [0, 0.5, 1.2, 2.2, 2.6], alt: { 1: 'Vor 14 Uhr', 2: 'Nach 14 Uhr' }, c: [[[2, 2.2, 2.6], 'Koffein nach 14 Uhr']] },
+    { k: 'alkohol', p: 'abend', q: 'Hast du Alkohol getrunken?', o: ['Nein', 'Nur ein paar Schlucke', 'Ein Glas', 'Zwei Gläser', 'Mehr'], v: H5, c: [[[1, 1.5, 2], 'Alkohol']] },
+    { k: 'sport', p: 'abend', q: 'Hast du Sport gemacht?', o: ['Nein', 'Nur leicht bewegt', 'Tagsüber', 'Am Abend'], v: [0, 0.5, 1, 2], c: [[[1], 'Sport am Tag'], [[2], 'Sport am Abend']] },
     { k: 'nickerchen', p: 'abend', q: 'Hast du tagsüber geschlafen?', o: ['Nein', 'Ja'], c: [[[1], 'Nickerchen']] },
+    { k: 'muede', p: 'abend', q: 'Wie müde bist du gerade?', o: ['Hellwach', 'Eher wach', 'Mittel', 'Eher müde', 'Sehr müde'], v: H5, c: [[[0, 0.5], 'Abends noch wach gewesen']] },
     { k: 'feel', p: 'morgen', q: 'Wie erholt fühlst du dich?', o: ['Gar nicht', 'Wenig', 'Geht so', 'Gut', 'Sehr gut'], always: 1 },
-    { k: 'temp', p: 'morgen', q: 'Wie war die Temperatur im Zimmer?', o: ['Zu kalt', 'Angenehm', 'Zu warm'], c: [[[0], 'Zimmer zu kalt'], [[2], 'Zimmer zu warm']], x: 'grad' },
-    { k: 'luft', p: 'morgen', q: 'Wie war die Luft im Zimmer?', o: ['Frisch', 'Stickig', 'Trocken'], c: [[[1], 'Stickige Luft'], [[2], 'Trockene Luft']] },
-    { k: 'ruhe', p: 'morgen', q: 'War es dunkel und ruhig genug?', o: ['Ja', 'Zu hell', 'Zu laut'], c: [[[1], 'Zimmer zu hell'], [[2], 'Zimmer zu laut']] },
-    { k: 'bildschirm', p: 'morgen', q: 'Warst du im Bett noch am Handy oder Fernseher?', o: ['Nein', 'Kurz', 'Länger'], c: [[[2], 'Lange am Bildschirm im Bett']] },
+    { k: 'essvor', p: 'morgen', q: 'Hast du vor dem Schlafen noch etwas gegessen?', o: ['Nein', 'Nur ein paar Bissen', 'Einen kleinen Snack', 'Eine normale Portion', 'Eine große Portion'], v: H5, c: [[late, 'Weniger als 3 Stunden vor dem Schlafen gegessen'], [A => num(A.essvor) === null ? null : A.essvor >= 1.5 && num(A.essh) !== null && A.essh < 3, 'Viel kurz vor dem Schlafen gegessen']], x: 'essh' },
+    { k: 'trinkvor', p: 'morgen', q: 'Hast du kurz vor dem Schlafen noch viel getrunken?', o: ['Nein', 'Eher wenig', 'Mittel', 'Eher viel', 'Ja, viel'], v: H5, c: [[[1.5, 2], 'Viel kurz vor dem Schlafen getrunken']] },
+    { k: 'temp', p: 'morgen', q: 'Wie war die Temperatur im Zimmer?', o: ['Zu kalt', 'Eher kühl', 'Angenehm', 'Eher warm', 'Zu warm'], v: H5, c: [[[0], 'Zimmer zu kalt'], [[1.5, 2], 'Zimmer zu warm']], x: 'grad' },
+    { k: 'luft', p: 'morgen', q: 'Wie war die Luft im Zimmer?', o: ['Frisch', 'Etwas stickig', 'Stickig', 'Trocken'], v: [0, 0.5, 1, 2], c: [[[1], 'Stickige Luft'], [[2], 'Trockene Luft']] },
+    { k: 'ruhe', p: 'morgen', q: 'War es dunkel und ruhig genug?', o: ['Ja', 'Größtenteils', 'Zu hell', 'Zu laut'], v: [0, 0.5, 1, 2], c: [[[1], 'Zimmer zu hell'], [[2], 'Zimmer zu laut']] },
+    { k: 'bildschirm', p: 'morgen', q: 'Warst du im Bett noch am Handy oder Fernseher?', o: ['Nein', 'Nur ein paar Minuten', 'Kurz', 'Etwa eine halbe Stunde', 'Länger'], v: H5, c: [[[1.5, 2], 'Lange am Bildschirm im Bett']] },
     { k: 'wecker', p: 'morgen', q: 'Wie bist du aufgewacht?', o: ['Von selbst', 'Durch den Wecker', 'Geweckt worden'], c: [[[1], 'Vom Wecker geweckt']] },
-    { k: 'krank', p: 'morgen', q: 'Fühlst du dich krank?', o: ['Nein', 'Etwas', 'Ja'], c: [[[1, 2], 'Krank gefühlt']] }];
+    { k: 'krank', p: 'morgen', q: 'Fühlst du dich krank?', o: ['Nein', 'Eher nein', 'Etwas', 'Eher ja', 'Ja'], v: H5, c: [[[1, 1.5, 2], 'Krank gefühlt']] }];
+  const qVals = q => q.v || (q.o || []).map((_, i) => i), qText = (q, v) => { const i = qVals(q).indexOf(v); return i >= 0 ? q.o[i] : (q.alt || {})[v] ?? null; };
 
   const empty = () => ({ v: 1, demo: false, last: null, nights: [], days: {}, hr: [], sh: [], weight: [], work: [], hide: [], zones: null, ans: {}, notes: {}, goals: { sleep: 480, steps: 8000, wake: '07:00', kg: null, cm: null, age: null } });
 
@@ -195,9 +204,9 @@
       else add(66, 'warn', 'Diese Nacht lag neben deinem Takt', `Deine innere Nacht: ${clock(c.a)} bis ${clock(c.z)}. Geschlafen: ${clock(c.b)} bis ${clock(c.w)}.`, 'Eine Ausnahme verstellt die innere Uhr kaum. Kehr heute zur gewohnten Zeit zurück.');
     }
     const A = S.ans[n.d] || {}, F = factors(S), cost = k => { const x = F.find(x => x.k === k && x.name && x.top.some(t => !t.good)); return x && x.top.find(t => !t.good); };
-    [['temp', 2, 'Dein Zimmer war zu warm', 'Lüfte vor dem Schlafen kräftig und ziele auf 16 bis 19 °C.'], ['temp', 0, 'Dein Zimmer war zu kalt', 'Eine wärmere Decke hilft mehr als eine warme Heizung.'], ['luft', 1, 'Die Luft war stickig', 'Lüfte zehn Minuten vor dem Schlafen, wenn möglich bleibt das Fenster gekippt.'], ['luft', 2, 'Die Luft war trocken', 'Angenehm sind etwa 40 bis 60 % Luftfeuchte. Heizung herunterdrehen hilft oft schon.'], ['ruhe', 1, 'Es war zu hell', 'Eine Schlafmaske ist die schnellste Lösung.'], ['ruhe', 2, 'Es war zu laut', 'Probiere Ohrstöpsel oder ein gleichmäßiges Rauschen.'], ['trinken', 0, 'Du hattest zu wenig getrunken', 'Verteile das Trinken über den Tag, damit du abends nichts nachholen musst.'], ['gedanken', 2, 'Dein Kopf war voll', 'Schreib eine Stunde vor dem Schlafen auf, was dich beschäftigt und was du morgen als Erstes tust.'], ['stress', 2, 'Der Tag davor war stressig', 'Plane zwischen Arbeit und Bett eine Stunde ohne Aufgaben ein.'], ['koffein', 2, 'Koffein nach 14 Uhr', 'Koffein wirkt viele Stunden nach. Verschiebe die letzte Tasse auf den Vormittag.'], ['alkohol', 1, 'Alkohol am Abend', 'Alkohol macht müde, stört aber oft die zweite Nachthälfte.'], ['alkohol', 2, 'Alkohol am Abend', 'Alkohol macht müde, stört aber oft die zweite Nachthälfte.']]
-      .forEach(([k, v, t, todo]) => { if (A[k] !== v) return; const x = cost(k); add(x ? 74 : 44, 'warn', t, x ? `Nach solchen Tagen im Schnitt bei dir: ${x.label} ${effText(x)}.` : 'Das hast du im Check-in angegeben.', todo); });
-    const mind = last7.filter(x => { const q = S.ans[x.d] || {}; return q.gedanken === 2 || q.stress === 2; }).length;
+    [['essvor', A => A.essvor >= 1 && late(A), 'Du hast kurz vor dem Schlafen gegessen', 'Iss die letzte größere Mahlzeit etwa drei Stunden vor dem Schlafen. Hast du später noch Hunger, reicht eine Kleinigkeit.'], ['trinkvor', 2, 'Du hast kurz vor dem Schlafen viel getrunken', 'Trink lieber über den Tag verteilt und in den letzten zwei Stunden nur noch wenig, dann musst du nachts seltener raus.'], ['temp', 2, 'Dein Zimmer war zu warm', 'Lüfte vor dem Schlafen kräftig und ziele auf 16 bis 19 °C.'], ['temp', 0, 'Dein Zimmer war zu kalt', 'Eine wärmere Decke hilft mehr als eine warme Heizung.'], ['luft', 1, 'Die Luft war stickig', 'Lüfte zehn Minuten vor dem Schlafen, wenn möglich bleibt das Fenster gekippt.'], ['luft', 2, 'Die Luft war trocken', 'Angenehm sind etwa 40 bis 60 % Luftfeuchte. Heizung herunterdrehen hilft oft schon.'], ['ruhe', 1, 'Es war zu hell', 'Eine Schlafmaske ist die schnellste Lösung.'], ['ruhe', 2, 'Es war zu laut', 'Probiere Ohrstöpsel oder ein gleichmäßiges Rauschen.'], ['trinken', 0, 'Du hattest zu wenig getrunken', 'Verteile das Trinken über den Tag, damit du abends nichts nachholen musst.'], ['gedanken', [1.5, 2], 'Dein Kopf war voll', 'Schreib eine Stunde vor dem Schlafen auf, was dich beschäftigt und was du morgen als Erstes tust.'], ['stress', [1.5, 2], 'Der Tag davor war stressig', 'Plane zwischen Arbeit und Bett eine Stunde ohne Aufgaben ein.'], ['koffein', [2, 2.2, 2.6], 'Koffein nach 14 Uhr', 'Koffein wirkt viele Stunden nach. Verschiebe die letzte Tasse auf den Vormittag.'], ['alkohol', [1, 1.5], 'Alkohol am Abend', 'Alkohol macht müde, stört aber oft die zweite Nachthälfte.'], ['alkohol', 2, 'Alkohol am Abend', 'Alkohol macht müde, stört aber oft die zweite Nachthälfte.']]
+      .forEach(([k, v, t, todo]) => { if (typeof v === 'function' ? !v(A) : Array.isArray(v) ? !v.includes(A[k]) : A[k] !== v) return; const x = cost(k); add(x ? 74 : 44, 'warn', t, x ? `Nach solchen Tagen im Schnitt bei dir: ${x.label} ${effText(x)}.` : 'Das hast du im Check-in angegeben.', todo); });
+    const mind = last7.filter(x => { const q = S.ans[x.d] || {}; return q.gedanken >= 1.5 || q.stress >= 1.5; }).length;
     if (mind >= 5) add(83, 'warn', 'Du trägst gerade viel mit dir herum', `An ${mind} der letzten ${last7.length} Tage war es stressig oder dich hat etwas sehr beschäftigt.`, 'Sprich mit jemandem, dem du vertraust. Hält das über Wochen an, ist auch die Hausarztpraxis eine gute Adresse.');
 
     const beds = last14.map(x => rel(x, x.s)), s14 = sd(beds);
@@ -243,7 +252,7 @@
   const effText = t => (t.d > 0 ? '+' : '−') + (Math.abs(t.d) < 10 && t.unit !== ' Min' ? Math.abs(t.d).toFixed(1).replace('.', ',') : Math.round(Math.abs(t.d))) + t.unit;
   function factors(S, R = rows(S)) {
     const out = [];
-    QS.forEach(q => (q.c || []).forEach(([v, name]) => { const w = R.filter(r => num(r.A[q.k]) !== null); out.push(effect(q.k, name, w.filter(r => v.includes(r.A[q.k])), w.filter(r => !v.includes(r.A[q.k])))); }));
+    QS.forEach(q => (q.c || []).forEach(([v, name]) => { const is = typeof v === 'function' ? v : A => num(A[q.k]) === null ? null : v.includes(A[q.k]); out.push(effect(q.k, name, R.filter(r => is(r.A) === true), R.filter(r => is(r.A) === false))); }));
     const split = (k, get, label) => { const w = R.map(r => ({ ...r, v: num(get(r)) })).filter(r => r.v !== null); if (w.length < 8) return; const c = med(w.map(r => r.v)); out.push(effect(k, label(c), w.filter(r => r.v > c), w.filter(r => r.v <= c))); };
     split('schritte', r => (S.days[addDays(r.n.d, -1)] || {}).steps, c => `Mehr als ${(Math.round(c / 100) * 100).toLocaleString('de-DE')} Schritte am Tag davor`);
     split('grad', r => r.A.grad, c => `Zimmer wärmer als ${String(Math.round(c * 10) / 10).replace('.', ',')} °C`);
@@ -262,12 +271,12 @@
     if (n && dms(d) - dms(n.d) <= 2 * DAY) {
       const h = nightHr(S, n), D = S.days[n.d] || {}, bv = base(S, n, 'hrv'), br = base(S, n, 'rhr');
       if (n.lat !== null && n.lat > 25) hint(['gedanken', 'koffein', 'bildschirm'], `Weil das Einschlafen zuletzt ${Math.round(n.lat)} Minuten gedauert hat`);
-      if (eff(n) < 0.9) hint(['temp', 'luft', 'ruhe', 'alkohol', 'trinken'], `Weil du zuletzt ${dur(n.awake)} wach warst`);
-      if (h && h.pos > 0.7) hint(['spaetessen', 'alkohol', 'sport'], 'Weil dein Puls zuletzt spät zur Ruhe kam');
+      if (eff(n) < 0.9) hint(['temp', 'luft', 'ruhe', 'alkohol', 'trinkvor'], `Weil du zuletzt ${dur(n.awake)} wach warst`);
+      if (h && h.pos > 0.7) hint(['essvor', 'alkohol', 'sport'], 'Weil dein Puls zuletzt spät zur Ruhe kam');
       if ((bv && D.hrv < bv * 0.85) || (br && D.rhr >= br + 4)) hint(['stress', 'krank', 'alkohol'], 'Weil dein Körper zuletzt weniger erholt war');
     }
     const napSeen = S.nights.some(x => x.nap && x.d === addDays(d, -1));
-    const L = QS.filter(q => q.p === phase && !(q.k === 'nickerchen' && napSeen)).map((q, i) => {
+    const L = QS.filter(q => q.p === phase && !q.old && !(q.k === 'nickerchen' && napSeen)).map((q, i) => {
       if (q.always) return { q, p: 100 - i, why: '' };
       const seen = Object.keys(S.ans).filter(k => k < d && S.ans[k][q.k] !== undefined), f = F.filter(x => x.k === q.k), lv = Math.max(0, ...f.map(x => x.level)), gap = seen.length ? Math.min(5, (dms(d) - dms(seen.sort().pop())) / DAY) : 5;
       let p = gap * 0.8 + Math.max(0, 8 - seen.length) * 0.3 - i * 0.05, w = '';
@@ -456,7 +465,7 @@
     S.work = arr(o.work).filter(w => w && num(w.s) && num(w.e) > num(w.s)).map(w => ({ id: String(w.id).replace(/[^\w-]/g, ''), type: WORK.includes(w.type) || (w.src === 'google' && /^[\p{L}\p{N} .,()/&'-]{1,40}$/u.test(w.type)) ? w.type : 'Anderes', ...(w.src === 'google' ? { src: 'google' } : {}), ...(w.sum && Array.isArray(w.sum.z) ? { sum: { avg: num(w.sum.avg), kcal: num(w.sum.kcal), km: num(w.sum.km), azm: num(w.sum.azm), z: [0, 1, 2, 3].map(i => num(w.sum.z[i]) || 0) } } : {}), s: +w.s, e: +w.e, full: !!w.full, pts: arr(w.pts).filter(p => Array.isArray(p) && num(p[0]) && num(p[1]) > 0).map(p => [+p[0], +p[1]]) }));
     S.hide = arr(o.hide).filter(x => /^g\d+$/.test(x)).slice(-200); const zo = o.zones; if (zo && Array.isArray(zo.lo) && zo.lo.length === 3 && zo.lo.every(v => num(v) > 40 && num(v) < 230) && num(zo.rhr) > 25) S.zones = { lo: zo.lo.map(Number), rhr: +zo.rhr };
     const put = (k, q, v) => { (S.ans[k] = S.ans[k] || {})[q] = v; };
-    Object.keys(o.ans || {}).filter(isKey).forEach(k => { const a = o.ans[k] || {}; QS.forEach(q => { const v = num(a[q.k]); if (q.o && Number.isInteger(v) && v >= 0 && v < q.o.length) put(k, q.k, v); }); if (parseClock(a.wake) !== null) put(k, 'wake', a.wake); const g = num(a.grad); if (g !== null && g >= 0 && g <= 45) put(k, 'grad', g); });
+    Object.keys(o.ans || {}).filter(isKey).forEach(k => { const a = o.ans[k] || {}; QS.forEach(q => { const v = num(a[q.k]); if (q.o && v !== null && qText(q, v) !== null) put(k, q.k, v); }); if (a.essvor > 0 && ESSH.some(e => e[0] === num(a.essh))) put(k, 'essh', num(a.essh)); if (parseClock(a.wake) !== null) put(k, 'wake', a.wake); const g = num(a.grad); if (g !== null && g >= 0 && g <= 45) put(k, 'grad', g); });
     Object.keys(o.notes || {}).filter(isKey).forEach(k => { if (typeof o.notes[k] === 'string' && o.notes[k]) S.notes[k] = o.notes[k].slice(0, 1000); });
     const g = o.goals || {}; S.goals = { sleep: clamp(num(g.sleep) || 480, 240, 720), steps: clamp(num(g.steps) || 8000, 500, 60000), wake: parseClock(g.wake) !== null ? g.wake : '07:00', kg: num(g.kg), cm: num(g.cm), age: num(g.age) >= 10 && num(g.age) <= 100 ? Math.round(num(g.age)) : null };
     return S;
@@ -483,7 +492,7 @@
       const ra = Array.from({ length: Math.max(5, Math.round(N(alc || hot ? 16 : 11, 4))) }, () => [Math.round(R() * (tot - 5)), R() < 0.7 ? 1 : 2]).sort((x, y) => x[0] - y[0]);
       const aw = sum(st.filter(x => x[0] === 'W').map(x => x[2]));
       S.nights.push({ d, s, e: s + tot * MIN, asleep: tot - aw, awake: aw, lat, st, ra, classic: false, nap: false });
-      const A = S.ans[d] = { stress: str ? 2 : R() < 0.5 ? 1 : 0, spaetessen: late ? 2 : R() < 0.5 ? 1 : 0, koffein: caf ? 2 : R() < 0.7 ? 1 : 0, alkohol: alc ? (R() < 0.5 ? 1 : 2) : 0 };
+      const A = S.ans[d] = { stress: str ? 2 : R() < 0.5 ? 1 : 0, ...(late ? { essvor: 1.5, essh: 1.5 } : R() < 0.5 ? { essvor: 1, essh: 3.5 } : { essvor: 0 }), koffein: caf ? 2.2 : R() < 0.7 ? 0.5 : 0, alkohol: alc ? (R() < 0.5 ? 1 : 2) : 0 };
       if (R() < 0.6) A.trinken = R() < 0.3 ? 0 : 1; if (R() < 0.5) A.gedanken = str ? 2 : R() < 0.3 ? 1 : 0; if (R() < 0.4) A.essen = R() < 0.2 ? 2 : 1;
       if (i) { A.feel = clamp(Math.round(N(2.6 - (alc ? 1 : 0) - (hot ? 0.6 : 0), 0.8)), 0, 4); A.temp = hot ? 2 : 1; A.grad = Math.round(N(hot ? 22 : 18.5, 0.8) * 2) / 2; A.luft = hot && R() < 0.6 ? 1 : 0; A.bildschirm = tg.includes('bildschirm') ? 2 : 0; }
       const frac = i ? 1 : clamp((nowLocal - dms(d)) / DAY * 1.25 - 0.3, 0.05, 1), steps = Math.round(Math.max(1800, N(we ? 6400 : 8600, 2600)) * frac);
@@ -491,7 +500,7 @@
       if (i % 2 === 0 || R() < 0.3) S.weight.push({ id: 'd' + i, t: dms(d) + 435 * MIN, kg: +(78.1 + i * 0.045 + N(0, 0.3)).toFixed(1), fat: +(19.4 + i * 0.02 + N(0, 0.25)).toFixed(1), src: 'hand' });
       if (i < 14) for (let k = 0; k < 288; k++) {
         const t = dms(d) + k * 5 * MIN; if (t > nowLocal) break; const h = k / 12, n = S.nights.find(x => t >= x.s && t < x.e); let v;
-        if (n) { const q = (t - n.s) / (n.e - n.s), lt = S.ans[n.d].spaetessen === 2, c = lt ? 0.8 : 0.55; v = 53 + (S.ans[n.d].alkohol > 0 ? 6 : 0) + 11 * (q - c) ** 2 / (c * c) + 2 * Math.sin(q * 28); } else v = 74 + 7 * Math.sin(h * 1.1) + ((h > 17.5 && h < 18.4 && i % 3 === 0) ? 55 : 0);
+        if (n) { const q = (t - n.s) / (n.e - n.s), lt = S.ans[n.d].essh < 3, c = lt ? 0.8 : 0.55; v = 53 + (S.ans[n.d].alkohol > 0 ? 6 : 0) + 11 * (q - c) ** 2 / (c * c) + 2 * Math.sin(q * 28); } else v = 74 + 7 * Math.sin(h * 1.1) + ((h > 17.5 && h < 18.4 && i % 3 === 0) ? 55 : 0);
         v = Math.round(N(v, n ? 1 : 5)); S.hr.push([t, v, v - 3, v + (n ? 3 : 9)]);
       }
       if (i < 8) { const W = Array.from({ length: 24 }, (_, h) => dms(d) + h * 60 * MIN > nowLocal || h < 7 || h > 22 ? 0 : (0.3 + R()) * ([8, 12, 17, 18].includes(h) ? 2.6 : 1)), z = sum(W) || 1; W.forEach((x, h) => S.sh.push([dms(d) + h * 60 * MIN, Math.round(steps * x / z)])); }
@@ -501,6 +510,6 @@
     return S;
   }
 
-  const api = { MIN, DAY, QS, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

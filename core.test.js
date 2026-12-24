@@ -126,3 +126,17 @@ test('Verlauf: Reihen und Einordnung', () => {
   for (let i = 1; i < 9; i++) E.days[C.addDays(T, -i)] = { rhr: 58 }; E.days[T].rhr = 66; const j = C.judge(E, M('rhr'), C.series(E, M('rhr')), 8, T); A.match(j.t, /Höher als sonst/); A.equal(j.tone, 0);
   E.days = { '2026-12-21': { azm: 40 }, '2026-12-20': { azm: 99 }, [T]: { azm: 12 } }; A.deepEqual(C.azWeek(E, T).map(p => p.y), [40, 52]);
 });
+test('Check-in: Zwischenstufen, alte Antworten bleiben gültig', () => {
+  const D = '2026-12-20', c = a => C.clean({ nights: [], ans: { [D]: a } }).ans[D], Q = k => C.QS.find(q => q.k === k);
+  const old = { stress: 2, gedanken: 1, trinken: 0, essen: 2, spaetessen: 2, koffein: 2, alkohol: 1, sport: 2, temp: 2, luft: 1, ruhe: 2, bildschirm: 1, krank: 1, feel: 4 }; A.deepEqual(c(old), old);
+  A.equal(C.qText(Q('koffein'), 2), 'Nach 14 Uhr'); A.equal(C.qText(Q('koffein'), 1), 'Vor 14 Uhr'); A.equal(C.qText(Q('stress'), 1), 'Normal'); A.equal(C.qText(Q('stress'), 1.5), 'Eher stressig');
+  C.QS.filter(q => q.o).forEach(q => { const v = C.qVals(q); A.equal(v.length, q.o.length, q.k); A.equal(new Set(v).size, v.length); v.forEach(x => A.deepEqual(c({ [q.k]: x }), { [q.k]: x })); });
+  A.deepEqual(c({ stress: 0.7, essvor: 1, essh: 2.5, temp: 1.5 }), { essvor: 1, essh: 2.5, temp: 1.5 }); A.deepEqual(c({ essvor: 0, essh: 2.5 }), { essvor: 0 }); A.deepEqual(c({ essvor: 1, essh: 9 }), { essvor: 1 });
+  A.deepEqual([{}, { essvor: 0 }, { essvor: 1 }, { essvor: 1, essh: 2.5 }, { essvor: 2, essh: 3.5 }, { spaetessen: 2 }, { spaetessen: 0 }].map(C.late), [null, false, null, true, false, true, false]);
+  for (const p of ['abend', 'morgen']) { const a = C.ask(C.empty(), p, D); A.ok(![...a.now, ...a.more].some(x => x.q.old)); }
+});
+test('Muster zählt Zwischenstufen und Essensabstand', () => {
+  const S = C.empty(); S.nights = seq(16, (d, i) => night(d, (i % 2 ? 60 : -60) + i % 3 * 4, 420)); S.nights.forEach((n, i) => { S.ans[n.d] = i < 4 ? { spaetessen: i % 2 ? 2 : 0, stress: i % 2 ? 2 : 0 } : { essvor: i % 2 ? 1.5 : 1, essh: i % 2 ? 0.5 : 5, stress: i % 2 ? 1.5 : 0.5 }; });
+  const L = C.patterns(S).list; const e = L.find(x => /3 Stunden/.test(x.name)), s = L.find(x => x.name === 'Stressiger Tag'); A.equal(e.a, 8); A.equal(e.b, 8); A.ok(e.sc < 0); A.equal(s.a, 8);
+  A.match(C.findings(S, S.nights[15]).map(f => f.title).join(), /kurz vor dem Schlafen gegessen/);
+});

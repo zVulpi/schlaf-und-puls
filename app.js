@@ -113,9 +113,9 @@
   /* Check-in: abends gilt er für die kommende Nacht, morgens für die letzte */
   const hour = () => new Date(now()).getUTCHours(), phaseNow = () => hour() >= 17 || hour() < 4 ? 'abend' : 'morgen';
   const ckDay = p => p === 'morgen' ? today() : hour() < 4 ? today() : C.addDays(today(), 1);
-  const doneCk = (p, d) => C.QS.filter(q => q.p === p && (S.ans[d] || {})[q.k] !== undefined).length;
+  const doneCk = (p, d) => C.QS.filter(q => q.p === p && !q.old && (S.ans[d] || {})[q.k] !== undefined).length;
   const PN = { abend: 'Abend-Check-in', morgen: 'Morgen-Check-in' };
-  const ansText = (d, q) => { const v = (S.ans[d] || {})[q.k]; return v === undefined ? null : q.type === 'time' ? v + ' Uhr' : q.o[v] + (q.k === 'temp' && S.ans[d].grad ? `, ${nf(S.ans[d].grad, S.ans[d].grad % 1 ? 1 : 0)} °C` : ''); };
+  const ansText = (d, q) => { const v = (S.ans[d] || {})[q.k]; return v === undefined ? null : q.type === 'time' ? v + ' Uhr' : C.qText(q, v) + (q.k === 'essvor' && S.ans[d].essh ? `, ${C.ESSH.find(e => e[0] === S.ans[d].essh)[1].replace(/^U/, 'u').replace(/^Ü/, 'ü')} vorher` : '') + (q.k === 'temp' && S.ans[d].grad ? `, ${nf(S.ans[d].grad, S.ans[d].grad % 1 ? 1 : 0)} °C` : ''); };
   function startCk(p, d, all) { const a = C.ask(S, p, d), A = S.ans[d] || {}; let L = all ? [...a.now, ...a.more] : a.now; if (!all) { const o = L.filter(x => A[x.q.k] === undefined); L = o.length ? o : L; } ck = { p, d, L, i: 0 }; tab = 'checkin'; render(true); }
 
   const fact = (big, label, sub) => `<div><div class="big">${big}</div><div class="small">${label}</div>${sub ? `<div class="small dim">${sub}</div>` : ''}</div>`;
@@ -180,8 +180,9 @@
       const { q, why } = ck.L[ck.i], A = S.ans[ck.d] || {}, v = A[q.k], ex = q.x && (q.x === 'grad' || v > 0), n = ck.p === 'morgen' && mains().find(x => x.d === ck.d);
       return `<section class="first ask"><div class="row between"><button data-ckback>${ck.i ? 'Zurück' : 'Schließen'}</button><span class="dim small">${PN[ck.p]}, ${ck.i + 1} von ${ck.L.length}</span></div><span class="track" style="margin:16px 0 34px"><i style="width:${(ck.i + 1) / ck.L.length * 100}%"></i></span>
         ${n && !ck.i ? `<p class="dim" style="margin-bottom:22px">Automatisch erkannt: ${lt(n.s)} bis ${lt(n.e)}, ${C.dur(n.asleep)} Schlaf.</p>` : ''}<h1 id="askq" tabindex="-1">${esc(q.q)}</h1>${why ? `<p class="dim" style="margin-top:10px">${esc(why)}.</p>` : ''}
-        ${q.type === 'time' ? `<label style="margin-top:26px">Uhrzeit<input type="time" id="ckTime" value="${esc(v || S.goals.wake)}"></label>` : `<div class="opts">${q.o.map((o, i) => `<button data-ans="${i}" aria-pressed="${v === i}">${o}</button>`).join('')}</div>`}
+        ${q.type === 'time' ? `<label style="margin-top:26px">Uhrzeit<input type="time" id="ckTime" value="${esc(v || S.goals.wake)}"></label>` : `<div class="opts">${q.o.map((o, i) => { const z = C.qVals(q)[i]; return `<button data-ans="${z}" aria-pressed="${v === z}">${o}</button>`; }).join('')}</div>`}
         ${ex && q.x === 'grad' ? `<label style="margin-top:18px">Temperatur in °C, wenn du sie kennst<input id="ckGrad" inputmode="decimal" autocomplete="off" value="${A.grad !== undefined ? nf(A.grad, A.grad % 1 ? 1 : 0) : ''}"></label>` : ''}${ex && q.x === 'note' ? `<label style="margin-top:18px">Magst du es aufschreiben? Bleibt nur auf diesem Gerät.<textarea id="ckNote" rows="4" maxlength="1000">${esc(S.notes[ck.d] || '')}</textarea></label>` : ''}
+        ${ex && q.x === 'essh' ? `<div id="mehr"><h2 style="margin:26px 0 12px">Wie lange vor dem Schlafen ungefähr?</h2><div class="stufen">${C.ESSH.map(([h, t]) => `<button data-essh="${h}" aria-pressed="${A.essh === h}">${t}</button>`).join('')}</div></div>` : ''}
         <div class="row between" style="margin-top:26px"><button class="link" data-ckskip>Überspringen</button>${q.type || q.x || v !== undefined ? '<button class="primary" data-cknext>Weiter</button>' : ''}</div></section>`;
     }
     const P = C.patterns(S), card = p => { const d = ckDay(p), k = doneCk(p, d); return `<section><h2>${PN[p]}</h2><p class="dim">${p === 'abend' ? 'Dein Tag, für die kommende Nacht.' : 'Deine Nacht, dein Zimmer, dein Gefühl.'} ${k ? `${k} ${k === 1 ? 'Antwort' : 'Antworten'} gespeichert.` : 'Heute noch offen.'}</p><div class="row" style="margin-top:14px"><button class="${p === phaseNow() && k < 3 ? 'primary' : ''}" data-ck="${p}">${k ? 'Weiter ausfüllen' : 'Starten'}</button><button class="link" data-ck="${p}" data-all="1">Alle Fragen</button></div></section>`; };
@@ -474,7 +475,8 @@
     if (d.go) return go(d.go); if (b.id === 'toConnect') return go('verbinden'); if ('sync' in d) return sync();
     if (d.n) { idx += +d.n; return render(); } if (d.d) { hday = C.addDays(hday || today(), +d.d); if (hday >= today()) hday = null; return render(); } if (d.range) { range = +d.range; return render(); }
     if (d.ck) return startCk(d.ck, d.day || ckDay(d.ck), !!d.all || !!d.day);
-    if (d.ans) { const q = ck.L[ck.i].q; putAns(q.k, +d.ans); if (!q.x) return stepCk(1); const g = $('#ckGrad') && $('#ckGrad').value; render(); if (g) $('#ckGrad').value = g; $(`[data-ans="${d.ans}"]`).focus(); return; }
+    if (d.ans) { const q = ck.L[ck.i].q; putAns(q.k, +d.ans); if (q.x === 'essh' && +d.ans === 0) putAns('essh', null); if (!q.x || (q.x !== 'grad' && +d.ans === 0)) return stepCk(1); const g = $('#ckGrad') && $('#ckGrad').value; render(); if (g) $('#ckGrad').value = g; $(`[data-ans="${d.ans}"]`).focus({ preventScroll: true }); const h = $('#mehr'); if (h) h.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); return; }
+    if (d.essh) { putAns('essh', +d.essh); return stepCk(1); }
     if ('cknext' in d) return takeExtra() && stepCk(1); if ('ckskip' in d) return stepCk(1); if ('ckback' in d) return stepCk(-1);
     if (d.del) { const w = S.weight.find(x => x.id === d.del); S.weight = S.weight.filter(x => x !== w); save(); render(); return toast(`${nf(w.kg, 1)} kg gelöscht`); }
     if (b.id === 'wAdd') { const kg = dec($('#wKg').value), f = dec($('#wFat').value); if (!kg || kg < 20 || kg > 300) return toast('Bitte ein Gewicht zwischen 20 und 300 kg eingeben.'); if (f !== null && (f < 2 || f > 75)) return toast('Körperfett bitte zwischen 2 und 75 % eingeben.'); return addW(kg, f, 'hand'); }
