@@ -140,3 +140,11 @@ test('Muster zählt Zwischenstufen und Essensabstand', () => {
   const L = C.patterns(S).list; const e = L.find(x => /3 Stunden/.test(x.name)), s = L.find(x => x.name === 'Stressiger Tag'); A.equal(e.a, 8); A.equal(e.b, 8); A.ok(e.sc < 0); A.equal(s.a, 8);
   A.match(C.findings(S, S.nights[15]).map(f => f.title).join(), /kurz vor dem Schlafen gegessen/);
 });
+test('Werte für Glas', () => {
+  const now = C.toLocal(Date.now()), T = C.dkey(now), S = C.empty(); A.deepEqual(C.forGlas(C.demo(now), [], now), {}); A.deepEqual(C.forGlas(S, [], now), {});
+  S.nights = [night(C.addDays(T, -1), 50, 476)]; A.equal(C.forGlas(S, [], now).nacht, undefined); S.nights.push(night(T, 50, 476, 4)); S.days[T] = { rhr: 60 };
+  const e = now - 40 * C.MIN; for (let t = e - 60 * C.MIN; t < e; t += 5 * C.MIN) S.hr.push([t, 70, 68, 72]); const o = C.forGlas(S, [[e + 10 * C.MIN, 64], [e + 11 * C.MIN, 66]], now);
+  A.equal(o.nacht.tag, T); A.equal(o.nacht.minuten, 422); A.equal(o.nacht.von, '00:50'); A.equal(o.nacht.bis, '07:56'); A.ok(o.nacht.score > 0);
+  A.equal(o.herz.bpm, 66); A.equal(o.herz.ruhe, 60); A.ok(Math.abs(Date.now() - o.herz.zeit - 28 * C.MIN) < 2000); A.ok(o.herz.kurve.length <= 36 && o.herz.kurve[0] === 70 && o.herz.kurve.at(-1) === 65 && o.herz.kurve.includes(0));
+  A.equal(C.forGlas(S, [], now + 5 * 36e5).herz, undefined);
+});

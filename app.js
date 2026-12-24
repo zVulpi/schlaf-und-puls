@@ -389,6 +389,10 @@
       <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
   }
 
+  function glasBox() {
+    const g = X.glasState(); if (!g || !g.da) return '';
+    return `<section><h2>Widget in Glas</h2><p class="dim">Somna gibt diese Werte an das Widget deiner App Glas weiter. Sie bleiben auf dem Handy. Was das Widget zeigt, stellst du in Glas ein.</p><div class="chips" style="margin-bottom:10px">${[['schlaf', 'Schlaf der letzten Nacht'], ['puls', 'Herzfrequenz']].map(([k, t]) => `<button data-glas="${k}" aria-pressed="${!!g[k]}">${t}</button>`).join('')}</div><p class="small dim">${g.job ? 'Auch bei geschlossener App schaut Somna etwa alle 30 Minuten nach. Android kann das verzögern.' : 'Zurzeit aktualisiert sich das Widget nur, wenn du Somna öffnest. Richte oben „Nie wieder anmelden“ ein, dann geht es auch im Hintergrund.'}</p></section>`;
+  }
   function vConnect() {
     const id = store.get(KEY + '-client') || '', g = S.goals;
     return `<section class="first"><h1>${S.demo ? 'Verbinde deine Daten' : 'Verbindungen'}</h1><p class="dim" style="margin-top:10px">${S.demo ? 'Einmal einrichten, danach aktualisiert sich die App selbst.' : S.last ? `Zuletzt aktualisiert: ${long(C.dkey(S.last))}, ${lt(S.last)}.` : ''} Alles wird nur auf diesem Gerät gespeichert.</p>
@@ -402,7 +406,7 @@
       <li>Unter <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> eine „Webanwendung“ erstellen. Als autorisierte Weiterleitungs-URI eintragen:<br><code id="uri">${PREVIEW ? 'die Adresse deiner App' : esc(X.redirect())}</code>${PREVIEW ? '' : ' <button id="copyUri">Kopieren</button>'}</li><li>Die Client-ID hier einfügen. Das Client-Secret braucht die App nicht.</li></ol>
       <label>Client-ID<input id="cid" value="${esc(id)}" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label><label style="margin-top:12px">Deine Google-Adresse, dann entfällt die Kontoauswahl<input id="gmail" type="email" value="${esc(X.mail())}" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="name@gmail.com"></label><div class="row" style="margin-top:12px"><button class="primary" data-sync ${PREVIEW || busy ? 'disabled' : ''}>${busy ? 'Lädt …' : S.last ? 'Aktualisieren' : 'Mit Google verbinden'}</button></div>
       <p class="small dim" style="margin-top:12px">Google warnt beim ersten Mal, dass die App nicht überprüft ist. Das ist normal, denn sie gehört nur dir. Solange die App offen ist, holt sie jede Minute neue Werte. Klappt das nicht von selbst, tippe oben auf den Pfeil.</p>${X.nat ? X.android() ? '<div class="box"><h3>Automatische Anmeldung ist an</h3></div>' : `<div class="box"><h3>Nie wieder anmelden</h3><p class="dim" style="margin:6px 0 10px">Einmal einrichten, danach holt Somna deine Daten ohne Chrome-Fenster.</p><ol class="steps"><li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener">Neuen Client erstellen</a>, im selben Google-Projekt wie bisher.</li><li>Als Anwendungstyp <b>„Android“</b> wählen.</li>${[['Paketname eintragen', X.PKG], ['SHA-1-Fingerabdruck eintragen', 'E7:D6:1B:80:D2:4A:24:D9:E0:3F:16:5C:63:B4:6F:ED:3A:71:F8:99']].map(q => `<li>${q[0]}:<br><code>${q[1]}</code> <button data-copy="${q[1]}" style="background:var(--line)">Kopieren</button></li>`).join('')}<li>Auf „Erstellen“ tippen. Die neue Client-ID brauchst du nicht.</li></ol><button class="primary" id="andTry">Fertig, jetzt prüfen</button></div>` : ''}</section>
-      <section><h2>Xiaomi-Waage</h2><p>Automatisch geht es über Health Connect: Die Waage schreibt dorthin, Google Health liest es mit, und diese App bekommt es beim Aktualisieren.</p>
+      ${glasBox()}<section><h2>Xiaomi-Waage</h2><p>Automatisch geht es über Health Connect: Die Waage schreibt dorthin, Google Health liest es mit, und diese App bekommt es beim Aktualisieren.</p>
       <ol class="steps"><li>Eine App installieren, die deine Waage in Health Connect schreibt. Zepp Life passt zur Mi Scale und Mi Body Composition Scale. Für die S400 gibt es zum Beispiel MiScale Sync, dafür brauchst du zusätzlich den Bluetooth-Schlüssel der Waage.</li><li>In dieser App das Schreiben von Gewicht in Health Connect erlauben.</li><li>In der Google-Health-App Health Connect verbinden und Gewicht lesen lassen.</li></ol><p class="dim small">Die Smart Scale S200 gibt Messungen laut Xiaomi nur an Xiaomi Home weiter. Trag das Gewicht dann unter „Körper“ von Hand ein.</p>
       <h2 style="margin-top:32px">Deine Ziele</h2><div class="form"><label>Schlaf<select id="gSleep">${[360, 390, 420, 450, 480, 510, 540, 570, 600].concat([360, 390, 420, 450, 480, 510, 540, 570, 600].includes(g.sleep) ? [] : [g.sleep]).map(m => `<option value="${m}" ${m === g.sleep ? 'selected' : ''}>${C.dur(m)}</option>`).join('')}</select></label><label>Aufstehen um<input id="gWake" type="time" value="${g.wake}"></label><label>Schritte am Tag<input id="gSteps" inputmode="numeric" value="${g.steps}"></label><label>Zielgewicht in kg<input id="gKg" inputmode="decimal" value="${g.kg ? nf(g.kg, 1) : ''}"></label><label>Alter<input id="gAge" inputmode="numeric" value="${g.age || ''}"></label><label>Größe in cm<input id="gCm" inputmode="numeric" value="${g.cm || ''}"></label></div></section></div>
       <section><h2>Sicherung</h2><p class="dim">Löschst du die Browserdaten, sind auch deine Einträge weg. Speichere deshalb ab und zu eine Sicherung.</p><div class="row" style="margin-top:14px">${PREVIEW ? '' : '<button id="exp">Sicherung speichern</button>'}<button id="imp">Sicherung laden</button><input type="file" id="file" accept=".json,application/json" hidden>${S.demo ? '<button id="blank">Beispieldaten ausblenden</button>' : '<button id="wipe">Alle Daten löschen</button>'}</div></section>`;
@@ -439,18 +443,20 @@
       else if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
       else {
         const see = idx !== undefined && idx < mains().length - 1 ? mains()[idx].d : null;
-        real(); C.merge(S, r.data); S.last = now(); fillWork(); idx = undefined; if (quiet && see) { const i = mains().findIndex(n => n.d === see); if (i >= 0) idx = i; } save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
+        real(); C.merge(S, r.data); S.last = now(); tellGlas(); fillWork(); idx = undefined; if (quiet && see) { const i = mains().findIndex(n => n.d === see); if (i >= 0) idx = i; } save(); const c = (r.data.nights || []).filter(n => !n.nap).length;
         report = { title: `${c} ${c === 1 ? 'Nacht' : 'Nächte'} geladen`, lines: r.failed.map(f => `${f.name} fehlt: ${f.msg}`) }; if (!quiet) toast(report.title + (r.failed.length ? `. Es fehlt: ${r.failed.map(f => f.name).join(', ')}` : '')); if (first && c) tab = 'nacht';
       }
     } catch (e) { if (!quiet) report = { err: true, title: 'Abruf fehlgeschlagen', lines: [e.message] }; } finally { busy = false; if (!quiet || calm()) render(); else head(); }
   }
   /* Solange die App offen ist: jede Minute Puls und Schritte, alle 15 Minuten alles */
+  const tellGlas = () => X.glas(C.forGlas(S, cur, now()));   // Widget in der App Glas
+  X.glasState(() => { if (tab === 'verbinden' && !/INPUT|SELECT/.test(document.activeElement.tagName)) render(); });
   let beatBusy = false;
   async function beat() {
     paintNow(); const id = store.get(KEY + '-client'); if (PREVIEW || S.demo || !id || busy || beatBusy || document.visibilityState !== 'visible' || !navigator.onLine) return;
     if (!S.last || now() - S.last > (lack() ? 5 : 15) * C.MIN) return sync(true);   // fehlt die letzte Nacht, öfter nachsehen
     beatBusy = true;
-    try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); fillWork(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
+    try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); tellGlas(); fillWork(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
   }
   setInterval(beat, 60000); document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { noQuiet = false; beat(); autoLive(); }
@@ -497,12 +503,13 @@
       b.disabled = true; const m = await X.tryAndroid(); if (m.token) { toast('Klappt! Du musst dich nicht mehr anmelden.'); noQuiet = false; return sync(); }
       if (b.isConnected) b.disabled = false; return toast(m.cancel ? 'Abgebrochen.' : `Klappt noch nicht. Google braucht nach dem Erstellen manchmal ein paar Minuten. (${m.err || 'keine Antwort'})`);
     }
+    if (d.glas) { const g = X.glasState(); X.glas({ [d.glas]: !g[d.glas], ...C.forGlas(S, cur, now()) }); return toast(g[d.glas] ? 'Wird nicht mehr an Glas gesendet' : 'Wird an Glas gesendet'); }
     if (d.copy) { try { await navigator.clipboard.writeText(d.copy); toast('Kopiert'); } catch { toast('Bitte markieren und kopieren.'); } return; }
     if (b.id === 'exp' && X.nat) return X.save(`somna-sicherung-${today()}.json`, JSON.stringify(S));
     if (b.id === 'exp') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `schlaf-sicherung-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return; }
     if (b.id === 'imp') return $('#file').click();
     if (b.id === 'blank') { real(); save(); report = null; render(true); return toast('Beispieldaten ausgeblendet'); }
-    if (b.id === 'wipe') { if (b.dataset.sure) { X.logout(); own = { ans: {}, notes: {} }; saveOwn(); S = C.empty(); idx = undefined; report = null; save(); render(true); return toast('Alles gelöscht'); } b.dataset.sure = 1; b.textContent = 'Wirklich alles löschen?'; return setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Alle Daten löschen'; } }, 5000); }
+    if (b.id === 'wipe') { if (b.dataset.sure) { X.logout(); own = { ans: {}, notes: {} }; saveOwn(); S = C.empty(); idx = undefined; report = null; save(); X.glas({ leer: true }); render(true); return toast('Alles gelöscht'); } b.dataset.sure = 1; b.textContent = 'Wirklich alles löschen?'; return setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Alle Daten löschen'; } }, 5000); }
   });
   document.addEventListener('change', async e => {
     const t = e.target, g = S.goals;
@@ -526,6 +533,6 @@
   const fromHash = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) { tab = h; return true; } };
   addEventListener('hashchange', () => { if (fromHash()) render(true); }); if (!ret) fromHash(); render();
   if (!PREVIEW && (ret ? ret.ok : !S.demo)) sync(!ret).then(() => beat()).then(() => { if (ret && ret.missing) toast('Nicht alle Rechte waren angehakt. Es fehlen darum Daten.'); });
-  autoLive();
+  autoLive(); tellGlas();
   if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

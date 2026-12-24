@@ -430,6 +430,17 @@
     });
   }
 
+  /* ---------- Werte für das Widget der App Glas ---------- */
+  function forGlas(S, cur, now) {
+    const T = dkey(now), n = S.nights.filter(x => !x.nap && x.d === T).pop(), o = {}, hm = ms => clock((ms % DAY) / MIN); if (S.demo) return o;
+    if (n && n.asleep >= 1) { const m = stageMin(n), h = nightHr(S, n); o.nacht = { tag: T, minuten: Math.round(n.asleep), score: score(S, n).total, ...(hasStages(n) ? { tief: Math.round(m.D), rem: Math.round(m.R), leicht: Math.round(m.L) } : {}), wach: Math.round(n.awake), von: hm(n.s), bis: hm(n.e), ...(h ? { puls: Math.round(h.avg) } : {}) }; }
+    // cur: Minutenwerte, S.hr: Fünf-Minuten-Werte. Beides in Ortszeit, Glas bekommt echte Zeitpunkte.
+    const w = 5 * MIN, last = S.hr.length ? S.hr[S.hr.length - 1][0] : 0, all = [...S.hr.map(p => [p[0], p[1], w]), ...cur.filter(p => p[0] >= last + w).map(p => [p[0], p[1], MIN])].filter(p => p[0] <= now && p[0] > now - 3 * 3600000); if (!all.length) return o;
+    const z = all[all.length - 1], end = z[0] + z[2], off = now - Date.now(), B = Array.from({ length: 36 }, () => []); all.forEach(p => { const i = 35 - Math.floor((end - p[0] - 1) / w); if (i >= 0 && i < 36) B[i].push(p[1]); });
+    const K = B.map(b => b.length ? Math.round(avg(b)) : 0), f = K.findIndex(v => v), r = Object.keys(S.days).sort().reverse().find(d => num(S.days[d].rhr) !== null);
+    o.herz = { bpm: z[1], zeit: Math.round(Math.min(end, now) - off), ...(r ? { ruhe: Math.round(S.days[r].rhr) } : {}), kurve: K.slice(f), kurveEnde: Math.round(end - off) }; return o;
+  }
+
   function merge(S, x) {   // x: { nights, days, hr, sh, weight, from } ; fehlende Teile bleiben unverändert
     if (x.nights) { const lo = x.nights.length ? x.nights[0].s : Infinity; S.nights = [...S.nights.filter(n => n.e <= lo), ...x.nights].sort((a, b) => a.s - b.s); }
     Object.keys(x.days || {}).forEach(k => putDay(S.days, k, x.days[k]));
@@ -510,6 +521,6 @@
     return S;
   }
 
-  const api = { MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { forGlas, MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

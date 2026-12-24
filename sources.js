@@ -18,6 +18,9 @@
   const mail = v => { if (v !== undefined) loc.set('mail', v || null); return loc.get('mail') || ''; }, hint = () => mail() ? { login_hint: mail() } : {};   // liegt nur auf dem Gerät und geht nur an Google
   const back = q => `intent://zurueck?${q}#Intent;scheme=somna;package=${PKG};end`;   // geht nur an diese eine App
   const natAuth = ask => new Promise(done => { const end = m => { clearTimeout(t); delete on.auth; done(m); }, t = ask ? 0 : setTimeout(end, 8000, {}); on.auth = m => { if (m.token) { loc.set('tok', m.token); loc.set('exp', String(Date.now() + 300000)); } end(m); }; tell('auth', { ask, scopes: SCOPES, account: mail() }); });
+  /* Widget in Glas: Werte nur von App zu App. Ältere Versionen der Android-App kennen die Nachricht nicht und schweigen. */
+  let glasSt = null; const glasOn = []; on.glas = m => { glasSt = m; glasOn.forEach(f => f(m)); };
+  const glas = o => { if (nat) tell('glas', o); }, glasState = f => { if (f) glasOn.push(f); return glasSt; };
   const save = (name, text) => tell('save', { name, text });
   function fetchChrome() { const n = rnd(); loc.set('nonce', n); tell('open', { url: redirect() + '#uebergabe=' + n }); }
   function takeChrome() { const q = new URLSearchParams(location.hash.slice(1)); if (!nat || !q.get('own')) return null; const ok = q.get('own') === loc.get('nonce'); loc.set('nonce', null); history.replaceState(null, '', location.pathname); try { return ok ? JSON.parse(q.get('d')) : null; } catch { return null; } }
@@ -140,5 +143,5 @@
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; onBpm(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1)); });
     await ch.startNotifications(); return () => dev.gatt.disconnect();
   }
-  window.Sources = { PKG, mail, tryAndroid, android, SCOPES, nat, back, save, fetchChrome, takeChrome, login, silent, live, span, awake, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
+  window.Sources = { glas, glasState, PKG, mail, tryAndroid, android, SCOPES, nat, back, save, fetchChrome, takeChrome, login, silent, live, span, awake, handleReturn, token, logout, redirect, sync, bt, scale, pulse };
 })();
