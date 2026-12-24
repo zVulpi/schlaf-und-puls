@@ -94,3 +94,35 @@ test('Training: Zonen, Lücken und Ergänzung', () => {
   w.pts = C.fillPts(w.pts, at(0, 30, 120), w.s, w.e); const q = C.workout(S, w); A.ok(q.cover > 0.98); A.ok(q.zones[1].min > 9); A.ok(C.workText(S, w, q).length >= 1);
   const c = C.clean(JSON.parse(JSON.stringify({ ...S, work: [w, { s: 5, e: 1 }, { ...w, type: '<b>' }] }))); A.equal(c.work.length, 2); A.equal(c.work[1].type, 'Anderes');
 });
+test('Trainings von Google: übernehmen, eigene bevorzugen, gelöschte entfernen', () => {
+  const ex = (a, z, x = {}) => ({ exercise: { exerciseType: 'STRENGTH_TRAINING', displayName: 'Weights', interval: { startTime: a, endTime: z, startUtcOffset: '3600s', endUtcOffset: '3600s' }, metricsSummary: { averageHeartRateBeatsPerMinute: '118', caloriesKcal: 286.4, activeZoneMinutes: '24', heartRateZoneDurations: { lightTime: '720s', moderateTime: '1260s', vigorousTime: '60s' } }, ...x } });
+  const L = C.fromExercise([ex('2026-12-23T11:04:00Z', '2026-12-23T11:38:00Z'), ex('2026-12-22T17:00:00Z', '2026-12-22T17:30:00Z', { exerciseType: 'AXE_THROWING', displayName: 'Axtwerfen', metricsSummary: {} }), {}]);
+  A.deepEqual(L.map(w => w.type), ['Axtwerfen', 'Krafttraining']); A.equal(C.clock((L[1].s % C.DAY) / C.MIN), '12:04');
+  const S = C.empty(); C.merge(S, { work: L, from: '2026-12-10' }); A.equal(S.work.length, 2); let r = C.workout(S, S.work[1]); A.equal(r.avg, 118); A.equal(r.azm, 24); A.equal(r.zones[1].min, 21); A.equal(C.workout(S, S.work[0]).avg, null);
+  S.work[1].pts = [[S.work[1].s, 60], [S.work[1].s + 15000, 60]]; A.equal(C.workout(S, S.work[1]).avg, 118);
+  S.work[1].pts = [[S.work[1].s, 99]]; S.work[1].full = true; C.merge(S, { work: L, from: '2026-12-10' }); A.equal(S.work[1].pts.length, 1); A.ok(S.work[1].full);
+  A.deepEqual(C.clean(JSON.parse(JSON.stringify(S))).work, S.work);
+  S.work.push({ id: 'w1', type: 'Laufen', s: L[1].s + 60000, e: L[1].e, full: true, pts: [] }); C.merge(S, { work: L, from: '2026-12-10' }); A.deepEqual(S.work.map(w => w.id), [L[0].id, 'w1']);
+  S.hide = [L[0].id]; C.merge(S, { work: L, from: '2026-12-10' }); A.deepEqual(S.work.map(w => w.id), ['w1']); S.hide = []; C.merge(S, { work: [], from: '2026-12-10' }); A.equal(S.work.length, 1);
+});
+test('Zonen von Google gelten, Unsinn nicht', () => {
+  const z = (a, b, c) => [{ dailyHeartRateZones: { date: { year: 2026, month: 12, day: 23 }, heartRateZones: [['LIGHT', 30], ['MODERATE', a], ['VIGOROUS', b], ['PEAK', c]].map(q => ({ heartRateZoneType: q[0], minBeatsPerMinute: String(q[1]) })) } }];
+  const S = C.empty(); C.merge(S, { days: { '2026-12-23': { rhr: 59 } }, zones: C.fromZones(z(110, 137, 170)) }); const Z = C.zones(S); A.deepEqual(Z.lo, [59, 110, 137, 170]); A.ok(Z.google && Z.max > 180 && Z.max < 200); A.deepEqual(C.clean(JSON.parse(JSON.stringify(S))).zones, S.zones);
+  A.equal(C.fromZones(z(170, 137, 110)), null); A.equal(C.fromZones([]), null);
+});
+test('Unruhe und längeres Wachliegen', () => {
+  const p = S1('2026-12-20T22:30:00Z', '2026-12-21T05:45:00Z'); p.sleep.shortAwakenings = [{ type: 'AWAKE', startTime: '2026-12-21T01:00:00Z', endTime: '2026-12-21T01:01:30Z' }, { type: 'AWAKE', startTime: '2026-12-21T00:00:00Z', endTime: '2026-12-21T00:02:30Z' }];
+  const n = C.fromSleep([p])[0]; A.deepEqual(n.ra, [[90, 2.5], [150, 1.5]]); A.equal(C.rest(n).un, 4); A.equal(C.rest(C.fromSleep([S1('2026-12-20T22:30:00Z', '2026-12-21T05:45:00Z')])[0]).un, null);
+  n.st = [['W', 0, 12], ['L', 12, 50], ['W', 62, 7], ['L', 69, 30], ['W', 99, 2], ['L', 101, 40], ['W', 141, 9]]; A.deepEqual([C.rest(n).full, C.rest(n).out], [1, 7]);
+});
+test('Weiche Kurve trifft alle Punkte und schießt nicht über', () => {
+  const P = [3, 9, 9, 1, 5, 80, 4].map((y, x) => ({ x, y })), q = C.smooth(P); P.forEach(p => A.ok(q.some(k => k.x === p.x && Math.abs(k.y - p.y) < 1e-9)));
+  q.forEach(k => { const a = P[Math.floor(k.x)], b = P[Math.min(6, Math.floor(k.x) + 1)]; A.ok(k.y >= Math.min(a.y, b.y) - 1e-6 && k.y <= Math.max(a.y, b.y) + 1e-6); });
+  A.ok(!C.smooth([{ x: 0, y: 1 }, { x: 1, y: 2 }, { x: 9, y: 3 }, { x: 10, y: 4 }], 3).some(k => k.x > 1 && k.x < 9)); A.equal(C.smooth(P.slice(0, 2)).length, 2);
+});
+test('Verlauf: Reihen und Einordnung', () => {
+  const S = C.demo(Date.UTC(2026, 11, 22, 21)), T = '2026-12-22'; C.METRICS.forEach(m => { const P = C.series(S, m); if (m.k !== 'vo2') A.ok(P.length > 10, m.k); P.forEach(p => A.ok(isFinite(p.y), m.k)); if (P.length) C.judge(S, m, P, P.length - 1, T); });
+  const M = k => C.METRICS.find(m => m.k === k), E = C.empty(); E.days = { [T]: { rhr: 59 } }; A.equal(C.judge(E, M('rhr'), C.series(E, M('rhr')), 0, T), null); E.days[T].steps = 3000; A.equal(C.judge(E, M('steps'), C.series(E, M('steps')), 0, T).left, 5000);
+  for (let i = 1; i < 9; i++) E.days[C.addDays(T, -i)] = { rhr: 58 }; E.days[T].rhr = 66; const j = C.judge(E, M('rhr'), C.series(E, M('rhr')), 8, T); A.match(j.t, /Höher als sonst/); A.equal(j.tone, 0);
+  E.days = { '2026-12-21': { azm: 40 }, '2026-12-20': { azm: 99 }, [T]: { azm: 12 } }; A.deepEqual(C.azWeek(E, T).map(p => p.y), [40, 52]);
+});

@@ -94,11 +94,15 @@
       ['Schritte', () => daily('steps', from, to, 90).then(p => C.fromRoll('steps', p, x.days))],
       ['Strecke', () => daily('distance', from, to, 90).then(p => C.fromRoll('distance', p, x.days))],
       ['Aktive Minuten', () => daily('active-zone-minutes', from, to, 90).then(p => C.fromRoll('active-zone-minutes', p, x.days))],
+      ['Trainings', () => list('exercise', `exercise.interval.civil_start_time >= "${from}"`, 25, ':reconcile').then(p => { x.work = C.fromExercise(p); x.from = from; })],
       ['Kalorien', () => daily('total-calories', f2, to, 14).then(p => C.fromRoll('total-calories', p, x.days))],
       ['Gewicht', async () => { const q = t => list(t, `${snake(t)}.sample_time.civil_time >= "${from}"`, 1000); const [w, f] = await Promise.all([q('weight'), q('body-fat').catch(() => [])]); x.weight = C.fromWeight(w, f); }],
       ...[['Ruhepuls', 'daily-resting-heart-rate'], ['Herzfrequenzvariabilität', 'daily-heart-rate-variability'], ['Sauerstoff', 'daily-oxygen-saturation'], ['Atemfrequenz', 'daily-respiratory-rate'], ['Hauttemperatur', 'daily-sleep-temperature-derivations']]
         .map(([n, t]) => [n, () => list(t, `${snake(t)}.date >= "${from}"`, 100).then(p => C.fromDaily(t, p, x.days))])];
+    // Nicht jedes Konto hat diese Werte, darum ohne Fehlermeldung
+    const extra = Promise.allSettled([list('daily-heart-rate-zones', `daily_heart_rate_zones.date >= "${f2}"`, 100).then(p => { x.zones = C.fromZones(p); }), list('daily-vo2-max', `daily_vo2_max.date >= "${from}"`, 100).then(p => C.fromDaily('daily-vo2-max', p, x.days))]);
     const res = await Promise.allSettled(jobs.map(j => j[1]()));
+    await extra;
     const failed = res.map((r, i) => r.status === 'rejected' ? { name: jobs[i][0], msg: r.reason.message, status: r.reason.status } : null).filter(Boolean);
     return { data: x, failed, total: jobs.length };
   }

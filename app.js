@@ -21,7 +21,7 @@
   const short = k => fd(k, { day: 'numeric', month: 'numeric' }), long = k => fd(k, { weekday: 'short', day: 'numeric', month: 'long' });
   const lt = ms => C.clock((ms % C.DAY) / C.MIN);
   const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } } };
-  let S, idx, range = 30, hday = null, busy = false, report = null, stopLive = null, ck = null;
+  let S, idx, met = null, mr = 7, moff = 0, sleepErr = null, range = 30, hday = null, busy = false, report = null, stopLive = null, ck = null;
   try { const r = store.get(KEY); S = r ? C.clean(JSON.parse(r)) : null; } catch { S = null; }
   // Eigene Antworten aus der Beispielphase liegen getrennt und wandern später zu den echten Daten
   let own = { ans: {}, notes: {} }; try { const o = JSON.parse(store.get(KEY + '-own')); if (o) own = C.clean({ nights: [], ans: o.ans, notes: o.notes }); } catch { /* leer */ }
@@ -51,29 +51,32 @@
   const hourTicks = (a, z, w) => { const H = 3600000, st = [1, 2, 3, 4, 6].map(x => x * H).find(x => (z - a) / x * 52 <= w) || 6 * H, o = []; for (let t = Math.ceil(a / st) * st; t <= z; t += st) o.push(t); return o; };
 
   function hypno(el, w, n) {
-    const CY = C.cycles(n), L = 58, h = CY.length ? 250 : 214, top = 8, rowH = 44, order = ['W', 'R', 'L', 'D'], nm = { W: 'Wach', R: 'REM', L: 'Leicht', D: 'Tief' }, len = (n.e - n.s) / C.MIN, x = m => L + (w - L) * m / len, y = t => top + order.indexOf(t) * rowH;
+    const CY = C.cycles(n), U = n.ra && n.ra.length ? 30 : 0, L = 58, h = (CY.length ? 250 : 214) + U, top = 8, rowH = 44, order = ['W', 'R', 'L', 'D'], nm = { W: 'Wach', R: 'REM', L: 'Leicht', D: 'Tief' }, len = (n.e - n.s) / C.MIN, x = m => L + (w - L) * m / len, y = t => top + order.indexOf(t) * rowH;
     let g = order.map(t => `<line x1="${L}" x2="${w}" y1="${y(t) + 18}" y2="${y(t) + 18}" stroke="#294047"/><text x="0" y="${y(t) + 23}">${nm[t]}</text>`).join('');
     n.st.forEach((s, i) => { const p = n.st[i - 1]; if (p) { const a = y(p[0]) + 18, b = y(s[0]) + 18; g += `<line x1="${x(s[1])}" x2="${x(s[1])}" y1="${a}" y2="${b}" stroke="#5d777d" stroke-width="1"/>`; } });
     n.st.forEach(s => { g += `<rect x="${x(s[1])}" y="${y(s[0]) + 3}" width="${Math.max(1.5, x(s[1] + s[2]) - x(s[1]) - 0.5)}" height="30" rx="3" fill="var(--${s[0]})"/>`; });
     hourTicks(n.s, n.e, w - L).forEach(t => { const px = x((t - n.s) / C.MIN); if (px > L + 14 && px < w - 14) g += `<text x="${px}" y="${h - 14}" text-anchor="middle">${lt(t)}</text>`; });
-    if (CY.length) { g += `<text x="0" y="203">Zyklus</text>`; CY.forEach((c, i) => { const a = x(c.a) + 2, z = x(c.z) - 2; g += `<path d="M${a} 189v7H${z}v-7" fill="none" stroke="#f3e9c9" stroke-width="1.5"/>`; if (z - a > 16) g += `<text class="v" x="${(a + z) / 2}" y="213" text-anchor="middle">${i + 1}</text>`; }); }
+    if (U) g += `<text x="0" y="203">Unruhe</text><line x1="${L}" x2="${w}" y1="198" y2="198" stroke="#294047"/>` + n.ra.filter(q => q[0] < len).map(q => `<rect x="${x(q[0])}" y="190" width="${Math.max(2, x(q[1]) - x(0))}" height="16" rx="1" fill="var(--W)"/>`).join('');
+    if (CY.length) { g += `<g transform="translate(0 ${U})"><text x="0" y="203">Zyklus</text>`; CY.forEach((c, i) => { const a = x(c.a) + 2, z = x(c.z) - 2; g += `<path d="M${a} 189v7H${z}v-7" fill="none" stroke="#f3e9c9" stroke-width="1.5"/>`; if (z - a > 16) g += `<text class="v" x="${(a + z) / 2}" y="213" text-anchor="middle">${i + 1}</text>`; }); g += '</g>'; }
     el.innerHTML = svg(w, h, g, 'Schlafphasen im Verlauf der Nacht');
     hover(el, w, 184, n.st.map(s => x(s[1] + s[2] / 2)), i => { const s = n.st[i]; return `${nm[s[0]]}: ${C.dur(s[2])}\n${lt(n.s + s[1] * C.MIN)} bis ${lt(n.s + (s[1] + s[2]) * C.MIN)}`; });
   }
+  const minTicks = (lo, hi) => { const st = [5, 10, 15, 30, 60, 120, 180, 240].find(q => (hi - lo) / q <= 5) || 480, o = []; for (let v = Math.ceil(lo / st) * st; v <= hi; v += st) o.push(v); return o; };
   /* pts: [{x,y,t}] ; o: {a,z,h,col,fmt,xl:[{x,l}],L,line:{y,l},name,dots,avg} */
   function line(el, w, pts, o) {
-    const L = o.L || 40, h = o.h || 170, B = 26, ys = pts.map(p => p.y).concat(o.line ? [o.line.y] : []); let lo = Math.min(...ys), hi = Math.max(...ys); const pd = Math.max((hi - lo) * 0.12, o.pad || 1); lo -= pd; hi += pd;
+    const L = o.L || 40, h = o.h || 170, B = 26, ys = pts.map(p => p.y).concat(o.line ? [o.line.y] : []); let lo = Math.min(...ys), hi = Math.max(...ys); if (o.band) { lo = Math.min(lo, o.band[0]); hi = Math.max(hi, o.band[1]); } const pd = Math.max((hi - lo) * 0.12, o.pad || 1); lo -= pd; hi += pd; if (o.min0) lo = Math.max(0, lo); if (o.max !== undefined) hi = Math.min(hi, o.max);
+    const cv = C.smooth(pts.map(p => ({ x: p.x, y: p.v ?? p.y })), o.gap), tk = o.min ? minTicks(lo, hi) : ticks(lo, hi), tl = t => o.min && hi >= 100 ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : nf(t, t % 1 ? 1 : 0);
     const x = v => L + (w - L - 8) * (v - o.a) / Math.max(1, o.z - o.a), y = v => 6 + (h - B - 6) * (1 - (v - lo) / (hi - lo));
-    let g = ticks(lo, hi).map(t => `<line x1="${L}" x2="${w}" y1="${y(t)}" y2="${y(t)}" stroke="#294047"/><text x="0" y="${y(t) + 4}">${nf(t, t % 1 ? 1 : 0)}</text>`).join('');
+    let g = o.band ? `<rect x="${L}" y="${y(o.band[1])}" width="${w - L}" height="${Math.max(2, y(o.band[0]) - y(o.band[1]))}" fill="#f3e9c9" opacity=".09"/>` : ''; g += tk.map(t => `<line x1="${L}" x2="${w}" y1="${y(t)}" y2="${y(t)}" stroke="#294047"/><text x="0" y="${y(t) + 4}">${tl(t)}</text>`).join('');
     g += (o.xl || []).map(t => { const p = x(t.x); return p < L + 12 || p > w - 14 ? '' : `<text x="${p}" y="${h - 5}" text-anchor="middle">${esc(t.l)}</text>`; }).join('');
     if (o.line) g += `<line x1="${L}" x2="${w}" y1="${y(o.line.y)}" y2="${y(o.line.y)}" stroke="#f3e9c9" stroke-dasharray="5 5"/><text class="v" x="${w}" y="${y(o.line.y) - 6}" text-anchor="end">${esc(o.line.l)}</text>`;
-    let d = '', prev = null; pts.forEach(p => { d += (prev && (!o.gap || p.x - prev.x <= o.gap) ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.v ?? p.y).toFixed(1); prev = p; });
+    let d = '', prev = null; cv.forEach(p => { d += (prev && (!o.gap || p.x - prev.x <= o.gap) ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.y).toFixed(1); prev = p; });
     if (o.dots) g += pts.map(p => `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="${pts.length > 45 ? 2 : 3}" fill="${o.col}" opacity=".55"/>`).join('');
     g += `<path d="${d}" fill="none" stroke="${o.col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
     /* Fläche unter der Kurve je Abschnitt einfärben: Schlafphase oder Trainingszone */
     let fill = ''; (o.seg || []).forEach(([a, z, c]) => {
       let d = '', first = 0; const close = () => { if (d) fill += `<path d="M${x(first).toFixed(1)} ${h - B}${d}V${h - B}z" fill="${c}"/>`; d = ''; };
-      for (let i = 0; i < pts.length - 1; i++) { const p = pts[i], q = pts[i + 1]; if (q.x <= a || p.x >= z || q.x === p.x) continue; if (o.gap && q.x - p.x > o.gap) { close(); continue; } const l = Math.max(a, p.x), r = Math.min(z, q.x), at = v => y(p.y + (q.y - p.y) * (v - p.x) / (q.x - p.x)).toFixed(1); if (!d) { first = l; d = `L${x(l).toFixed(1)} ${at(l)}`; } d += `L${x(r).toFixed(1)} ${at(r)}`; }
+      for (let i = 0; i < cv.length - 1; i++) { const p = cv[i], q = cv[i + 1]; if (q.x <= a || p.x >= z || q.x === p.x) continue; if (o.gap && q.x - p.x > o.gap) { close(); continue; } const l = Math.max(a, p.x), r = Math.min(z, q.x), at = v => y(p.y + (q.y - p.y) * (v - p.x) / (q.x - p.x)).toFixed(1); if (!d) { first = l; d = `L${x(l).toFixed(1)} ${at(l)}`; } d += `L${x(r).toFixed(1)} ${at(r)}`; }
       close();
     });
     if (fill) g += `<g opacity=".72">${fill}</g>`;
@@ -121,6 +124,20 @@
   const vs = (v, b, u, d = 0) => b === null || v === null || v === undefined ? '' : Math.abs(v - b) < (d ? 0.15 : 1) ? 'wie sonst' : `${v > b ? '+' : '−'}${nf(Math.abs(v - b), d)}${u} zu sonst`;
   const nothing = (h, t) => `<section class="first"><h1>${h}</h1><p class="dim" style="margin:14px 0 20px">${t}</p><button class="primary" data-go="verbinden">Daten verbinden</button></section>`;
 
+  const chip = j => j ? `<span class="chip ${j.tone > 0 ? 'gut' : j.tone < 0 ? 'schwach' : ''}">${esc(j.left ? `Noch ${nf(j.left)}` : j.t)}</span>` : '';
+  const M = k => C.METRICS.find(m => m.k === k);
+  function quality(n) {
+    const q = C.rest(n), P = C.series(S, M('un')), ju = C.judge(S, M('un'), P, P.findIndex(p => p.d === n.d)), e = Math.round(C.eff(n) * 100), ok = (a, t) => ({ tone: a ? 1 : 0, t }), R = [
+      n.lat !== null && ['Zeit bis zum Einschlafen', C.dur(n.lat), n.lat / 60, ok(n.lat <= 30, n.lat <= 30 ? 'Im üblichen Bereich' : 'Länger als üblich')],
+      ['Schlafeffizienz', e + ' %', e / 100, ok(e >= 85, e >= 85 ? 'Gut' : 'Unter 85 %')],
+      ['Unruhe', q.un === null ? '–' : C.dur(q.un), (q.un || 0) / 60, ju, q.un === null ? 'Für diese Nacht hat Google keine kurzen Wachmomente geliefert.' : ju ? 'Kurze Wachmomente, an die man sich meist nicht erinnert.' : 'Kurze Wachmomente. Ab fünf weiteren Nächten vergleicht Somna mit deinem üblichen Wert.'],
+      C.hasStages(n) && ['Länger wach', q.full ? `${q.full} Mal, ${C.dur(q.out)}` : 'Nie', q.out / 60, ok(q.full < 2, q.full < 2 ? 'Gut' : 'Oft unterbrochen'), 'Zählt ab fünf Minuten am Stück, ohne Einschlafen und Aufstehen.']].filter(Boolean);
+    return `<div class="sp">${R.map(([a, b, w, j, t]) => `<div><span>${a}</span><b>${b}</b><span class="track"><i style="width:${Math.round(C.clamp(w) * 100)}%;background:${j && j.tone > 0 ? '#7fd6c5' : '#e9b27c'}"></i></span><p class="small dim">${chip(j)}${t ? (j ? ' ' : '') + t : ''}</p></div>`).join('')}</div>`;
+  }
+  /* Hinweis, solange die Nacht auf heute fehlt */
+  const lack = () => { const N = mains(), h = hour(); return !S.demo && N.length && N[N.length - 1].d < today() && h >= 5 && h < 20; };
+  const lackBox = () => lack() ? `<div class="box"><b>Die Nacht auf heute fehlt noch</b><p class="dim small" style="margin-top:4px">${sleepErr ? `Google hat die Schlafdaten zuletzt nicht geliefert: ${esc(sleepErr)}` : `Somna hat ${S.last ? (C.dkey(S.last) === today() ? `um ${lt(S.last)} Uhr` : `zuletzt am ${short(C.dkey(S.last))}`) : 'noch nicht'} nachgesehen. Öffne kurz Google Health, damit dein Band synchronisiert.`} Danach tippst du oben auf den Pfeil.</p></div>` : '';
+
   /* ---------- Ansichten ---------- */
   function vNight() {
     const N = mains(); if (!N.length) return nothing('Noch keine Nacht', 'Verbinde dein Fitbit und trag es beim Schlafen. Am nächsten Morgen steht hier dein Bericht.');
@@ -138,7 +155,7 @@
       if (hr) mount('nhr', (e, w) => line(e, w, hr.pts.map(q => ({ x: q[0], y: q[1], t: `${q[1]} Schläge/Min\n${lt(q[0])}` })), { L: 58, a: n.s, z: n.e, h: 190, col: 'var(--ink)', gap: 20 * C.MIN, pad: 7, seg: n.st.map(s => [n.s + s[1] * C.MIN, n.s + (s[1] + s[2]) * C.MIN, s[0] === 'W' ? '#eef4f1' : `var(--${s[0]})`]), xl: hourTicks(n.s, n.e, w - 58).map(t => ({ x: t, l: lt(t) })), mark: (() => { const k = hr.pts.find(q => q[0] === hr.at); return { x: k[0], y: k[1], l: `Tiefpunkt ${lt(k[0])}` }; })(), name: 'Puls im Schlaf' }));
     });
     after(() => { if (cal.ready) mount('clk', (e, w) => clockChart(e, w, cal.H.slice(-14))); });
-    return `<section class="first"><div class="row between"><div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div></div>
+    return `<section class="first"><div class="row between"><div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div></div>${idx === N.length - 1 ? lackBox() : ''}
       <div class="hero">${ring(sc)}<div><h1>${esc(C.headline(S, n))}</h1><p class="sub"><b>${C.dur(n.asleep)}</b> geschlafen, von ${lt(n.s)} bis ${lt(n.e)}${CY.length ? `, in ${CY.length} ${CY.length === 1 ? 'Zyklus' : 'Zyklen'} zu rund ${Math.round(C.avg(CY.map(c => c.len)))} Minuten` : ''}</p>
       ${doneCk(ph, cd) < 3 ? `<button class="primary ckb" data-ck="${ph}">${PN[ph]} starten</button>` : ''}</div></div>
       ${n.st.length ? '<p class="cap">Schlafphasen</p><div id="hyp"></div>' : '<p class="dim" style="margin-top:20px">Für diese Nacht hat das Band keine Schlafphasen erkannt.</p>'}${hr ? '<p class="cap">Puls, Schläge pro Minute</p><div id="nhr"></div>' : ''}</section>
@@ -146,9 +163,8 @@
       <div class="two"><section><h2>Was heute zählt</h2>${fs.map(finding).join('')}</section>
       <section><h2>${idx === N.length - 1 ? 'Dein Plan für heute Abend' : 'Dein aktueller Abendplan'}</h2><p class="dim">${p.stepped ? `Für ${C.dur(S.goals.sleep)} Schlaf wäre ${C.clock(p.ideal)} ideal${p.extra >= 10 ? `, ${p.extra} Minuten Aufholen eingerechnet` : ''}. Du gehst sonst gegen ${C.clock(p.usual)} ins Bett, darum heute nur ein Schritt von rund 30 Minuten.` : `Passend zu ${C.dur(S.goals.sleep)} Schlaf und Aufstehen um ${C.clock(p.wake)}${p.own ? ' (aus deinem Check-in)' : ''}${p.extra >= 10 ? `, mit ${p.extra} Minuten extra zum Aufholen` : ''}.`}</p>
       <ul class="plan">${[[p.caffeine, 'Letzter Kaffee oder Energydrink'], [p.meal, 'Letzte große Mahlzeit'], [p.dim, 'Licht dimmen, Handy weglegen'], [p.bed, 'Ins Bett', 1], [p.wake, 'Aufstehen, dann ans Tageslicht']].map(q => `<li${q[2] ? ' class="on"' : ''}><b>${C.clock(q[0])}</b><span>${q[1]}</span></li>`).join('')}</ul></section></div>
-      <div class="two"><section><h2>Phasen im Vergleich</h2>${hs ? PH.map(([k, name, lo, hi, w]) => `<div class="phase"><b>${name}</b><span class="track"><i style="width:${m[k] / tot * 100}%;background:var(--${k})"></i><u style="left:${lo}%;width:${hi - lo}%"></u></span><p>${C.dur(m[k])}, ${Math.round(m[k] / tot * 100)} % (üblich etwa ${lo} bis ${hi} %). ${w}.</p></div>`).join('') + '<p class="small dim">Der helle Rahmen zeigt den üblichen Bereich bei Erwachsenen. Ein Armband schätzt Phasen aus Puls und Bewegung, achte deshalb mehr auf den Verlauf über Wochen.</p>' : '<p class="dim">Dafür braucht es eine Nacht mit erkannten Phasen, meist ab etwa drei Stunden Schlaf.</p>'}
-      <div class="facts" style="margin-top:22px">${fact(Math.round(C.eff(n) * 100) + ' <small>%</small>', 'Schlafeffizienz', 'Gut sind 85 % und mehr')}${fact(nf(n.awake) + ' <small>Min</small>', 'Wach in der Nacht')}${n.lat !== null ? fact(nf(n.lat) + ' <small>Min</small>', 'Zum Einschlafen') : ''}</div></section>
-      <section><h2>Herz und Erholung</h2>${vit.length ? `<div class="facts">${vit.join('')}</div>` : '<p class="dim">Für diese Nacht liegen keine Messwerte vor.</p>'}</section></div>
+      <div class="two"><section><h2>Schlafqualität</h2>${quality(n)}</section><section><h2>Phasen im Vergleich</h2>${hs ? PH.map(([k, name, lo, hi, w]) => `<div class="phase"><b>${name}</b><span class="track"><i style="width:${m[k] / tot * 100}%;background:var(--${k})"></i><u style="left:${lo}%;width:${hi - lo}%"></u></span><p>${C.dur(m[k])}, ${Math.round(m[k] / tot * 100)} % (üblich etwa ${lo} bis ${hi} %). ${w}.</p></div>`).join('') + '<p class="small dim">Der helle Rahmen zeigt den üblichen Bereich bei Erwachsenen. Ein Armband schätzt Phasen aus Puls und Bewegung, achte deshalb mehr auf den Verlauf über Wochen.</p>' : '<p class="dim">Dafür braucht es eine Nacht mit erkannten Phasen, meist ab etwa drei Stunden Schlaf.</p>'}</section>
+      </div><section><h2>Herz und Erholung</h2>${vit.length ? `<div class="facts">${vit.join('')}</div>` : '<p class="dim">Für diese Nacht liegen keine Messwerte vor.</p>'}</section>
       <section><div class="row between"><h2 style="margin:0">Deine Angaben zu dieser Nacht</h2><div class="row"><button data-ck="abend" data-day="${n.d}">Abend ${doneCk('abend', n.d) ? 'ändern' : 'nachtragen'}</button><button data-ck="morgen" data-day="${n.d}">Morgen ${doneCk('morgen', n.d) ? 'ändern' : 'ausfüllen'}</button></div></div>${given.length ? `<dl>${given.map(([q, t]) => `<div><dt>${esc(q.q)}</dt><dd>${esc(t)}</dd></div>`).join('')}</dl>` : '<p class="dim" style="margin-top:12px">Noch nichts eingetragen.</p>'}${S.notes[n.d] ? `<p class="dim" style="margin-top:12px;white-space:pre-line">Notiz: ${esc(S.notes[n.d])}</p>` : ''}</section>
       <section><p class="small dim">Der Sleep Score ist eine eigene Berechnung dieser App und weicht vom Fitbit-Wert ab. Der fehlt in Googles Schnittstelle. Die innere Uhr ist eine Schätzung aus deinen Schlafzeiten, keine Messung. Die App ersetzt keine ärztliche Beratung.</p></section>`;
   }
@@ -193,27 +209,67 @@
   const rangeSeg = () => `<div class="seg" role="group" aria-label="Zeitraum">${[7, 30, 90].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r} Tage</button>`).join('')}</div>`;
   const span = () => Array.from({ length: range }, (_, i) => C.addDays(today(), i - range + 1));
   const xl = (keys, w) => { const st = Math.max(1, Math.ceil(keys.length / Math.max(2, Math.floor(w / 60)))); return keys.map((k, i) => ({ x: i, l: short(k) })).filter((_, i) => (keys.length - 1 - i) % st === 0); };
-  function trend(id, keys, f, o) { const pts = keys.map((k, i) => ({ x: i, y: C.num((S.days[k] || {})[f]), k })).filter(p => p.y !== null).map(p => ({ ...p, t: `${nf(p.y, o.d)}${o.u}\n${long(p.k)}` })); if (pts.length < 2) return '<p class="dim">Noch zu wenig Messwerte in diesem Zeitraum.</p>'; after(() => mount(id, (e, w) => line(e, w, pts, { a: 0, z: keys.length - 1, col: o.col, xl: xl(keys, w), name: o.name, pad: 2, gap: 4 }))); return `<div id="${id}"></div>`; }
+  /* ---------- Verlauf: Kacheln und Einzelansicht ---------- */
+  const WD = ['S', 'M', 'D', 'M', 'D', 'F', 'S'];
+  const big = (m, p) => m.span ? `${lt(p.n.s)}<small> bis </small>${lt(p.n.e)}` : m.min ? (p.y >= 60 ? `${Math.floor(p.y / 60)}<small> Std </small>${Math.round(p.y) % 60}<small> Min</small>` : `${nf(p.y)}<small> Min</small>`) : `${m.sign ? (p.y >= 0 ? '+' : '−') + nf(Math.abs(p.y), m.dec) : nf(p.y, m.dec || 0)}${m.u ? `<small>${m.u[0] === '/' ? '' : ' '}${m.u}</small>` : ''}`;
+  const txt = (m, p) => big(m, p).replace(/<[^>]+>/g, '');
+  const when = d => d === today() ? 'Heute' : d === C.addDays(today(), -1) ? 'Gestern' : fd(d, { weekday: 'long' });
+  /* kleine Wochenkurve ohne Achsen, der neueste Wert ist betont */
+  function mini(el, w, K, P, m, sum) {
+    const h = 86, B = 24, x = i => 9 + (w - 18) * i / 6, last = P[P.length - 1]; let g = '';
+    if (m.span) { const a = Math.min(...P.map(p => C.rel(p.n, p.n.s))), z = Math.max(...P.map(p => C.rel(p.n, p.n.e))), y = v => 4 + (h - B - 8) * (v - a) / Math.max(1, z - a); g = P.map(p => `<rect x="${x(K.indexOf(p.d)) - 4}" y="${y(C.rel(p.n, p.n.s))}" width="8" height="${y(C.rel(p.n, p.n.e)) - y(C.rel(p.n, p.n.s))}" rx="4" fill="var(${m.col})" opacity="${p === last ? 1 : 0.5}"/>`).join(''); }
+    else {
+      const ys = P.map(p => p.y); let a = Math.min(...ys), z = Math.max(...ys); const pd = Math.max((z - a) * 0.1, m.tol || 1); a -= pd; z += pd; if (sum) { a = 0; z = Math.max(z, 150); } const y = v => 7 + (h - B - 14) * (1 - (v - a) / (z - a)), q = P.map(p => ({ x: K.indexOf(p.d), y: p.y }));
+      if (sum) g += `<line x1="0" x2="${w}" y1="${y(150)}" y2="${y(150)}" stroke="#f3e9c9" stroke-dasharray="4 5"/>`;
+      g += `<path d="${C.smooth(q).map((p, i) => (i ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.y).toFixed(1)).join('')}" fill="none" stroke="var(${m.col})" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` + q.map((p, i) => i === q.length - 1 ? `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="5" fill="var(${m.col})" stroke="#16282d" stroke-width="2"/>` : `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="2.500" fill="var(${m.col})"/>`).join('');
+    }
+    g += K.map((k, i) => `<text x="${x(i)}" y="${h - 5}" text-anchor="middle"${k === today() ? ' class="v"' : ''}>${WD[C.wday(k)]}</text>`).join('');
+    el.innerHTML = svg(w, h, g, `${m.n}, Verlauf der Woche`);
+  }
+  function card(m) {
+    const P = C.series(S, m), K = Array.from({ length: 7 }, (_, i) => C.addDays(today(), i - 6)), W = P.filter(p => p.d >= K[0] && p.d <= K[6]); if (!P.length) return '';
+    const p = W[W.length - 1] || P[P.length - 1]; if (W.length) after(() => mount('k-' + m.k, (e, w) => mini(e, w, K, W, m)));
+    return `<button class="card" data-met="${m.k}"><span>${m.n}</span><b class="${m.span ? 'lang' : ''}">${big(m, p)}</b><span class="dim small">${W.length ? when(p.d) : long(p.d)}</span><span id="k-${m.k}" class="mc"></span>${chip(C.judge(S, m, P, P.indexOf(p), today()))}</button>`;
+  }
+  function azCard() {
+    const P = C.azWeek(S, today()), v = P[P.length - 1].y, K = Array.from({ length: 7 }, (_, i) => C.addDays(P[0].d, i)), m = { ...M('azm'), n: 'Wochenziel Aktivminuten' }; if (!Object.values(S.days).some(d => C.num(d.azm) !== null)) return '';
+    after(() => mount('k-woche', (e, w) => mini(e, w, K, P, m, true)));
+    return `<button class="card" data-met="azm"><span>Wochenziel</span><b>${nf(v / 1.5)}<small> %</small></b><span class="dim small">${nf(v)} von 150 Aktivminuten</span><span id="k-woche" class="mc"></span>${chip(v >= 150 ? { t: 'Ziel erreicht', tone: 1 } : { t: `Noch ${nf(150 - v)} Min`, tone: 0 })}</button>`;
+  }
+  /* Einzelner Messwert über Woche, Monat oder drei Monate */
+  function vMetric(m) {
+    const T = today(), end = C.addDays(T, -moff * mr), K = Array.from({ length: mr }, (_, i) => C.addDays(end, i - mr + 1)), A = C.series(S, m), P = A.filter(p => p.d >= K[0] && p.d <= end), pre = A.filter(p => p.d < K[0] && p.d >= C.addDays(K[0], -mr)), fin = L => L.filter(p => !(m.day && p.d === T)), Q = fin(P), mean = Q.length ? C.avg(Q.map(p => p.y)) : null, old = pre.length >= Math.min(3, mr) ? C.avg(pre.map(p => p.y)) : null, last = A[A.length - 1], j = last && C.judge(S, m, A, A.length - 1, T), week = mr === 90 && !m.span;
+    const hi = Q.length && Q.reduce((a, p) => p.y > a.y ? p : a), lo = Q.length && Q.reduce((a, p) => p.y < a.y ? p : a), dl = mean !== null && old !== null ? mean - old : null, small = dl !== null && Math.abs(dl) < (m.tol || 1) / 2, per = { 7: '7 Tage', 30: '30 Tage', 90: '3 Monate' }[mr];
+    let pts = (mr === 7 ? P : Q).map(p => ({ x: K.indexOf(p.d), y: p.y, t: `${txt(m, p)}\n${long(p.d)}` }));
+    if (week) { const B = {}; Q.forEach(p => { const i = Math.floor((mr - 1 - K.indexOf(p.d)) / 7); (B[i] = B[i] || []).push(p); }); pts = Object.keys(B).map(Number).sort((a, b) => b - a).map(i => { const L = B[i], y = C.avg(L.map(p => p.y)), v = m.dec ? +y.toFixed(1) : Math.round(y); return { x: C.avg(L.map(p => K.indexOf(p.d))), y: v, t: `${txt(m, { y: v })} im Schnitt\n${short(L[0].d)} bis ${short(L[L.length - 1].d)}` }; }); }
+    const R = j && j.R, xs = w => mr === 7 ? K.map((k, i) => ({ x: i, l: fd(k, { weekday: 'short' }).replace('.', '') })) : xl(K, w);
+    if (pts.length) after(() => mount('met', (e, w) => m.span ? spanChart(e, w, K, P) : line(e, w, pts, { a: -0.3, z: mr - 0.7, h: 250, L: 44, col: `var(${m.col})`, xl: xs(w), pad: m.tol || 1, dots: mr < 90 || pts.length < 3, min: m.min, min0: !m.sign, max: m.u === '%' || m.k === 'score' ? 100 : undefined, band: R || undefined, line: m.goal ? { y: m.goal(S), l: '' } : undefined, name: `${m.n}, ${per}` })));
+    const at = y => txt(m, { y: m.dec ? +y.toFixed(1) : Math.round(y) }), bed = P.map(p => C.rel(p.n || { d: p.d }, p.n ? p.n.s : 0)), wk = P.map(p => C.rel(p.n || { d: p.d }, p.n ? p.n.e : 0)), more = A.some(p => p.d < K[0]);
+    return `<section class="first"><button data-met="">Alle Werte</button><h1 style="margin:20px 0 6px">${m.n}</h1>${last ? `<p class="sub zeile"><b class="wert">${big(m, last)}</b> <span class="dim">${when(last.d)}</span> ${chip(j)}</p>` : ''}
+      <div class="seg voll" role="group" aria-label="Zeitraum">${[[7, 'Woche'], [30, 'Monat'], [90, '3 Monate']].map(([r, t]) => `<button data-mr="${r}" aria-pressed="${mr === r}">${t}</button>`).join('')}</div>
+      <div class="pager weit"><button data-mo="1" aria-label="Zeitraum davor" ${more ? '' : 'disabled'}>‹</button><span>${short(K[0])} bis ${short(end)}</span><button data-mo="-1" aria-label="Nächster Zeitraum" ${moff ? '' : 'disabled'}>›</button></div>
+      ${pts.length ? '<div id="met"></div>' : '<p class="dim" style="margin:24px 0">In diesem Zeitraum gibt es keine Messwerte.</p>'}${week && pts.length ? '<p class="small dim">Jeder Punkt ist der Schnitt einer Woche.</p>' : ''}${R && pts.length && !m.span ? `<p class="small dim">Der helle Streifen zeigt ${m.r ? 'den üblichen Bereich' : 'deinen eigenen üblichen Bereich'}.</p>` : ''}
+      ${Q.length ? `<div class="facts" style="margin-top:22px">${m.span ? fact(C.clock(C.avg(bed)), 'Einschlafen im Schnitt', C.sd(bed) ? `schwankt um ±${Math.round(C.sd(bed))} Min` : '') + fact(C.clock(C.avg(wk)), 'Aufwachen im Schnitt', C.sd(wk) ? `schwankt um ±${Math.round(C.sd(wk))} Min` : '') : fact(big(m, { y: m.dec ? +mean.toFixed(1) : Math.round(mean) }), 'Im Schnitt', dl === null ? '' : small ? `wie in den ${per === '3 Monate' ? '3 Monaten' : per.replace('Tage', 'Tagen')} davor` : `davor ${at(old)}`) + (Q.length > 1 ? fact(big(m, hi), 'Höchster Wert', long(hi.d)) + fact(big(m, lo), 'Niedrigster Wert', long(lo.d)) : '')}</div>` : ''}</section>
+      <section><h2>Was bedeutet das?</h2><p>${m.i}</p></section>
+      ${P.length ? `<section><details><summary>Werte als Tabelle</summary><div class="scroll"><table><tbody>${[...P].reverse().map(p => `<tr><td>${long(p.d)}</td><td>${txt(m, p)}</td></tr>`).join('')}</tbody></table></div></details></section>` : ''}`;
+  }
+  function spanChart(el, w, K, L0) {
+    const P = L0.filter(p => p.n).map(p => ({ i: K.indexOf(p.d), n: p.n })), L = 48, h = 230, lo = Math.min(...P.map(p => C.rel(p.n, p.n.s))) - 25, hi = Math.max(...P.map(p => C.rel(p.n, p.n.e))) + 25, bw = (w - L) / K.length, y = v => 4 + (h - 30) * (v - lo) / (hi - lo); let g = '';
+    for (let t = Math.ceil(lo / 120) * 120; t <= hi; t += 120) g += `<line x1="${L}" x2="${w}" y1="${y(t)}" y2="${y(t)}" stroke="#294047"/><text x="0" y="${y(t) + 4}">${C.clock(t)}</text>`;
+    P.forEach(p => { const W = Math.min(16, bw * 0.7); g += `<rect x="${L + (p.i + 0.5) * bw - W / 2}" y="${y(C.rel(p.n, p.n.s))}" width="${W}" height="${y(C.rel(p.n, p.n.e)) - y(C.rel(p.n, p.n.s))}" rx="${Math.min(8, W / 2)}" fill="${[0, 6].includes(C.wday(p.n.d)) ? '#f3e9c9' : '#6f8d93'}"/>`; });
+    (K.length === 7 ? K.map((k, i) => ({ x: i, l: fd(k, { weekday: 'short' }).replace('.', '') })) : xl(K, w - L)).forEach(t => { g += `<text x="${Math.min(L + (t.x + 0.5) * bw, w - 18)}" y="${h - 5}" text-anchor="middle">${t.l}</text>`; });
+    el.innerHTML = svg(w, h, g, 'Einschlaf- und Aufwachzeiten'); hover(el, w, h - 26, P.map(p => L + (p.i + 0.5) * bw), i => `${lt(P[i].n.s)} bis ${lt(P[i].n.e)}\n${long(P[i].n.d)}`);
+  }
 
   function vTrend() {
-    const K = span(), by = Object.fromEntries(mains().map(n => [n.d, n])), N = K.map(k => by[k]).filter(Boolean); if (!N.length) return nothing('Noch kein Verlauf', 'Sobald Nächte da sind, siehst du hier, wie sich dein Schlaf entwickelt.');
-    const a = C.avg(N.map(n => n.asleep)), sc = N.map(n => C.score(S, n).total), bed = N.map(n => C.rel(n, n.s)), wk = N.map(n => C.rel(n, n.e)), hit = N.filter(n => n.asleep >= S.goals.sleep).length;
-    after(() => {
-      mount('tdur', (e, w) => bars(e, w, K.map(k => { const n = by[k]; if (!n) return { l: short(k), v: 0, t: `Keine Daten\n${long(k)}` }; const m = C.stageMin(n), h = C.hasStages(n); return { l: short(k), v: n.asleep / 60, parts: h ? [[m.D / 60, 'var(--D)'], [m.R / 60, 'var(--R)'], [m.L / 60, 'var(--L)']] : [[n.asleep / 60, 'var(--L)']], t: `${C.dur(n.asleep)}${h ? `\nTief ${C.dur(m.D)}\nREM ${C.dur(m.R)}\nLeicht ${C.dur(m.L)}` : ''}\n${long(k)}` }; }), { h: 230, L: 34, line: { y: S.goals.sleep / 60 }, name: 'Schlafdauer je Nacht' }));
-      mount('tbed', (el, w) => {
-        const L = 48, h = 220, lo = Math.min(...bed) - 25, hi = Math.max(...wk) + 25, bw = (w - L) / K.length, y = v => 4 + (h - 30) * (v - lo) / (hi - lo); let g = '';
-        for (let t = Math.ceil(lo / 120) * 120; t <= hi; t += 120) g += `<line x1="${L}" x2="${w}" y1="${y(t)}" y2="${y(t)}" stroke="#294047"/><text x="0" y="${y(t) + 4}">${C.clock(t)}</text>`;
-        const P = K.map((k, i) => ({ i, n: by[k] })).filter(p => p.n); P.forEach(p => { const W = Math.min(16, bw * 0.7); g += `<rect x="${L + (p.i + 0.5) * bw - W / 2}" y="${y(C.rel(p.n, p.n.s))}" width="${W}" height="${y(C.rel(p.n, p.n.e)) - y(C.rel(p.n, p.n.s))}" rx="${Math.min(4, W / 2)}" fill="${[0, 6].includes(C.wday(p.n.d)) ? '#f3e9c9' : '#6f8d93'}"/>`; });
-        xl(K, w - L).forEach(t => { g += `<text x="${Math.min(L + (t.x + 0.5) * bw, w - 18)}" y="${h - 5}" text-anchor="middle">${t.l}</text>`; });
-        el.innerHTML = svg(w, h, g, 'Einschlaf- und Aufwachzeiten'); hover(el, w, h - 26, P.map(p => L + (p.i + 0.5) * bw), i => `${lt(P[i].n.s)} bis ${lt(P[i].n.e)}\n${long(P[i].n.d)}`);
-      });
-      mount('tsc', (e, w) => line(e, w, N.map((n, i) => ({ x: K.indexOf(n.d), y: sc[i], t: `${sc[i]} Punkte\n${long(n.d)}` })), { a: 0, z: K.length - 1, col: '#f3e9c9', xl: xl(K, w), gap: 4, name: 'Schlafpunkte je Nacht', pad: 3 }));
-    });
-    return `<section class="first"><div class="row between">${rangeSeg()}</div><h1 style="margin-top:20px">Im Schnitt ${C.dur(a)} Schlaf</h1><div class="facts" style="margin:22px 0">${fact(nf(C.avg(sc)), 'Punkte im Schnitt')}${fact(`${hit} <small>von ${N.length}</small>`, 'Nächte mit erreichtem Ziel')}${fact(C.clock(C.med(bed)), 'Übliche Einschlafzeit', C.sd(bed) ? `schwankt um ±${Math.round(C.sd(bed))} Min` : '')}${fact(C.clock(C.med(wk)), 'Übliche Aufwachzeit', C.sd(wk) ? `schwankt um ±${Math.round(C.sd(wk))} Min` : '')}</div>
-      <p class="cap">Schlaf pro Nacht in Stunden, gestrichelt dein Ziel</p><div id="tdur"></div><div class="legend"><span><i style="background:var(--D)"></i>Tief</span><span><i style="background:var(--R)"></i>REM</span><span><i style="background:var(--L)"></i>Leicht</span></div></section>
-      <div class="two"><section><h2>Wann du schläfst</h2><div id="tbed"></div><div class="legend"><span><i style="background:#f3e9c9"></i>Wochenende</span><span><i style="background:#6f8d93"></i>Unter der Woche</span></div></section><section><h2>Punkte je Nacht</h2>${N.length > 1 ? '<div id="tsc"></div>' : '<p class="dim">Ab zwei Nächten.</p>'}</section></div>
-      <div class="two"><section><h2>Ruhepuls</h2>${trend('trhr', K, 'rhr', { col: 'var(--W)', u: ' Schläge/Min', name: 'Ruhepuls' })}</section><section><h2>Herzfrequenzvariabilität in ms</h2>${trend('thrv', K, 'hrv', { col: 'var(--R)', u: ' ms', name: 'Herzfrequenzvariabilität' })}</section></div>
-      <section><details><summary>Alle Nächte als Tabelle</summary><div class="scroll"><table><thead><tr><th>Nacht</th><th>Schlaf</th><th>Von, bis</th><th>Punkte</th><th>Tief</th><th>REM</th><th>Wach</th></tr></thead><tbody>${[...N].reverse().map(n => { const m = C.stageMin(n), h = C.hasStages(n); return `<tr><td>${long(n.d)}</td><td>${C.dur(n.asleep)}</td><td>${lt(n.s)}, ${lt(n.e)}</td><td>${C.score(S, n).total}</td><td>${h ? C.dur(m.D) : '–'}</td><td>${h ? C.dur(m.R) : '–'}</td><td>${C.dur(n.awake)}</td></tr>`; }).join('')}</tbody></table></div></details></section>`;
+    const m = met && M(met); if (m) return vMetric(m);
+    if (!mains().length && !Object.keys(S.days).length) return nothing('Noch kein Verlauf', 'Sobald Daten da sind, siehst du hier, wie sich Schlaf, Puls und Bewegung entwickeln.');
+    const K = span(), by = Object.fromEntries(mains().map(n => [n.d, n])), N = K.map(k => by[k]).filter(Boolean), hit = N.filter(n => n.asleep >= S.goals.sleep).length;
+    if (N.length) after(() => mount('tdur', (e, w) => bars(e, w, K.map(k => { const n = by[k]; if (!n) return { l: short(k), v: 0, t: `Keine Daten\n${long(k)}` }; const m = C.stageMin(n), h = C.hasStages(n); return { l: short(k), v: n.asleep / 60, parts: h ? [[m.D / 60, 'var(--D)'], [m.R / 60, 'var(--R)'], [m.L / 60, 'var(--L)']] : [[n.asleep / 60, 'var(--L)']], t: `${C.dur(n.asleep)}${h ? `\nTief ${C.dur(m.D)}\nREM ${C.dur(m.R)}\nLeicht ${C.dur(m.L)}` : ''}\n${long(k)}` }; }), { h: 230, L: 34, line: { y: S.goals.sleep / 60 }, name: 'Schlafdauer je Nacht' })));
+    const group = g => { const c = C.METRICS.filter(x => x.g === g).map(card).join('') + (g === 'Bewegung' ? azCard() : ''); return c ? `<h2>${g}</h2><div class="cards">${c}</div>` : ''; };
+    return `<section class="first"><h1>Deine Woche</h1><p class="dim" style="margin:8px 0 24px">Tippe auf einen Wert, dann siehst du Woche, Monat und 3 Monate.</p>${['Schlaf', 'Herz und Erholung', 'Bewegung'].map(group).join('')}</section>
+      <section><div class="row between" style="margin-bottom:14px"><h2 style="margin:0">Phasen pro Nacht</h2>${rangeSeg()}</div>${N.length ? `<p class="dim">Im Schnitt ${C.dur(C.avg(N.map(n => n.asleep)))} Schlaf, Ziel in ${hit} von ${N.length} Nächten erreicht.</p><p class="cap">Stunden pro Nacht, gestrichelt dein Ziel</p><div id="tdur"></div><div class="legend"><span><i style="background:var(--D)"></i>Tief</span><span><i style="background:var(--R)"></i>REM</span><span><i style="background:var(--L)"></i>Leicht</span></div>
+      <details style="margin-top:14px"><summary>Alle Nächte als Tabelle</summary><div class="scroll"><table><thead><tr><th>Nacht</th><th>Schlaf</th><th>Von, bis</th><th>Punkte</th><th>Tief</th><th>REM</th><th>Wach</th><th>Unruhe</th></tr></thead><tbody>${[...N].reverse().map(n => { const m = C.stageMin(n), h = C.hasStages(n), u = C.rest(n).un; return `<tr><td>${long(n.d)}</td><td>${C.dur(n.asleep)}</td><td>${lt(n.s)}, ${lt(n.e)}</td><td>${C.score(S, n).total}</td><td>${h ? C.dur(m.D) : '–'}</td><td>${h ? C.dur(m.R) : '–'}</td><td>${C.dur(n.awake)}</td><td>${u === null ? '–' : C.dur(u)}</td></tr>`; }).join('')}</tbody></table></div></details>` : '<p class="dim">In diesem Zeitraum gibt es keine Nächte.</p>'}</section>`;
   }
 
   function vMove() {
@@ -230,6 +286,7 @@
       <h1 style="margin-top:18px">${nf(st)} Schritte</h1><p class="sub dim" style="margin:8px 0 12px;font-size:18px">${left <= 0 ? `Tagesziel von ${nf(G)} geschafft` : `Noch ${nf(left)} bis zu deinem Ziel, das sind etwa ${Math.max(5, Math.round(left / 100 / 5) * 5)} Minuten Gehen`}</p><span class="track" style="height:14px"><i style="width:${C.clamp(st / G) * 100}%;background:var(--R)"></i></span>
       <div class="facts" style="margin:24px 0 6px">${fact(nf(D.km, 1) + ' <small>km</small>', 'Strecke')}${fact(nf(D.kcal) + ' <small>kcal</small>', 'Verbrauch gesamt')}${fact(nf(D.azm) + ' <small>Min</small>', 'Aktivzone', 'Empfohlen sind 150 pro Woche')}${fact(`${streak} <small>${streak === 1 ? 'Tag' : 'Tage'}</small>`, 'Ziel in Folge erreicht')}</div>
       ${hs.length ? '<p class="cap">Schritte pro Stunde</p><div id="mh"></div>' : ''}</section>
+      <section><div class="row between" style="margin-bottom:14px"><h2 style="margin:0">Letzte Trainings</h2>${S.work.length > 3 ? '<button data-go="training">Alle</button>' : ''}</div>${S.work.length ? works(3) : '<p class="dim">Trainings, die Google Health erkennt, erscheinen hier von selbst.</p>'}</section>
       <section><div class="row between" style="margin-bottom:14px"><h2 style="margin:0">Schritte pro Tag</h2>${rangeSeg()}</div><p class="dim">${full.length ? `Im Schnitt ${nf(C.avg(full))}, Ziel an ${full.filter(q => q >= G).length} von ${full.length} Tagen erreicht.` : ''}</p><div id="md"></div><div class="legend"><span><i style="background:var(--R)"></i>Ziel erreicht</span><span><i style="background:#6f8d93"></i>Darunter</span></div></section>`;
   }
 
@@ -256,6 +313,7 @@
   const actW = () => ({ id: 'jetzt', type: act.type, s: act.s, e: now(), pts: C.fillPts(act.pts, cur, act.s, now()) });
   const zoneRows = r => C.ZONES.map((z, i) => [z[0], `var(--${z[1]})`, r.zones[i].min, r.zones[i].avg, i ? `ab ${r.Z.lo[i]}` : `unter ${r.Z.lo[1]}`]);
   const workChart = (e, w, W, r) => line(e, w, W.pts.map(p => ({ x: p[0], y: p[1], t: `${p[1]} Schläge/Min\n${C.ZONES[r.Z.of(p[1])][0]}\nnach ${mmss(p[0] - W.s)}` })), { a: W.s, z: W.e, h: 240, col: 'var(--ink)', gap: 90000, pad: 6, seg: r.seg.map(q => [q[0], q[1], `var(--${C.ZONES[q[2]][1]})`]), xl: (() => { const m = (W.e - W.s) / C.MIN, st = [1, 2, 5, 10, 15, 30, 60, 120].find(k => m / k * 50 <= w - 40) || 240, o = []; for (let k = 0; k <= m; k += st) o.push({ x: W.s + k * C.MIN, l: k + ' Min' }); return o; })(), name: 'Puls im Training nach Zonen' });
+  const works = n => `<div class="works">${[...S.work].reverse().slice(0, n).map(w => { const r = C.workout(S, w), t = r.zones.reduce((a, q) => a + q.min, 0) || 1; return `<button data-work="${esc(w.id)}"><b>${esc(w.type)}</b><span>${C.dur(Math.max(1, (w.e - w.s) / C.MIN))}</span><span class="dim small">${long(C.dkey(w.s))}, ${lt(w.s)}</span><span class="dim small">${r.avg ? `Puls ${nf(r.avg)}` : 'Puls folgt'}</span><span class="mix">${r.zones.map((q, i) => q.min ? `<i style="width:${q.min / t * 100}%;background:var(--${C.ZONES[i][1]})"></i>` : '').join('')}</span></button>`; }).join('')}</div>`;
   function vTrain() {
     if (act) {
       after(() => { drawn = 0; paintTrain(); });
@@ -265,16 +323,16 @@
     const W = S.work.find(w => w.id === sel);
     if (W) {
       const r = C.workout(S, W); if (W.pts.length > 1) after(() => mount('wc', (e, w) => workChart(e, w, W, r)));
-      return `<section class="first"><button data-work="">Alle Trainings</button><h1 style="margin-top:20px">${esc(W.type)}</h1><p class="sub dim" style="margin:8px 0 18px;font-size:18px">${long(C.dkey(W.s))}, ${lt(W.s)} bis ${lt(W.e)}</p><p>${C.workText(S, W, r).join(' ')}</p>
-        <div class="facts" style="margin:22px 0">${fact(mmss(W.e - W.s), 'Dauer')}${r.avg ? fact(nf(r.avg) + ' <small>/Min</small>', 'Puls im Schnitt') + fact(nf(r.top) + ' <small>/Min</small>', 'Höchster Puls', `${Math.round(r.top / r.Z.max * 100)} % vom Maximum`) + fact(nf(r.azm) + ' <small>Min</small>', 'Aktivminuten', 'Intensiv zählt doppelt') : ''}</div>
-        ${W.pts.length > 1 ? `<div id="wc"></div>${split(zoneRows(r))}` : ''}${r.ms && r.cover < 0.9 ? `<p class="small dim" style="margin-top:14px">Für ${Math.round(r.cover * 100)} % der Zeit liegen Pulswerte vor.</p>` : ''}<div class="row" style="margin-top:24px"><button id="wDel">Training löschen</button></div></section>`;
+      return `<section class="first"><button data-work="">Alle Trainings</button><h1 style="margin-top:20px">${esc(W.type)}</h1><p class="sub dim" style="margin:8px 0 18px;font-size:18px">${long(C.dkey(W.s))}, ${lt(W.s)} bis ${lt(W.e)}${W.src === 'google' ? ', aus Google Health' : ''}</p><p>${C.workText(S, W, r).join(' ')}</p>
+        <div class="facts" style="margin:22px 0">${fact(mmss(W.e - W.s), 'Dauer')}${r.avg ? fact(nf(r.avg) + ' <small>/Min</small>', 'Puls im Schnitt') + (r.top ? fact(nf(r.top) + ' <small>/Min</small>', 'Höchster Puls', `${Math.round(r.top / r.Z.max * 100)} % vom Maximum`) : '') + fact(nf(r.azm) + ' <small>Min</small>', 'Aktivminuten', 'Intensiv zählt doppelt') : ''}${W.sum && W.sum.kcal ? fact(nf(W.sum.kcal) + ' <small>kcal</small>', 'Verbrauch') : ''}${W.sum && W.sum.km ? fact(nf(W.sum.km, 2) + ' <small>km</small>', 'Strecke') : ''}</div>
+        ${W.pts.length > 1 && r.ms ? '<div id="wc"></div>' : ''}${r.avg ? split(zoneRows(r)) : ''}${r.ms && r.cover < 0.9 ? `<p class="small dim" style="margin-top:14px">Für ${Math.round(r.cover * 100)} % der Zeit liegen Pulswerte vor.</p>` : ''}<div class="row" style="margin-top:24px"><button id="wDel">Training löschen</button></div></section>`;
     }
     const Z = C.zones(S);
     return `<section class="first"><h1>Training</h1><p class="dim" style="margin-top:10px">Zeichnet deinen Puls auf und zeigt, in welcher Zone du trainierst.</p><div class="chips" role="group" aria-label="Art des Trainings" style="margin-top:20px">${C.WORK.map(k => `<button data-kind="${k}" aria-pressed="${k === kind}">${k}</button>`).join('')}</div>
       ${S.goals.age ? '' : '<label style="max-width:240px;margin-bottom:20px">Dein Alter, für passende Zonen<input id="gAge" inputmode="numeric" autocomplete="off"></label>'}<button class="primary go" id="wGo">Training starten</button>
       <p class="small dim" style="margin-top:14px">Für Werte in Echtzeit vorher in Google Health unter „Verbindungen“ beim Fitbit „Herzfrequenz teilen“ einschalten. Ohne das kommt der Puls mit Verzögerung.</p></section>
-      <section><h2>Bisherige Trainings</h2>${S.work.length ? `<div class="works">${[...S.work].reverse().slice(0, 40).map(w => { const r = C.workout(S, w), t = r.zones.reduce((a, q) => a + q.min, 0) || 1; return `<button data-work="${esc(w.id)}"><b>${esc(w.type)}</b><span>${mmss(w.e - w.s)}</span><span class="dim small">${long(C.dkey(w.s))}</span><span class="dim small">${r.avg ? `Puls ${nf(r.avg)}` : 'Puls folgt'}</span><span class="mix">${r.zones.map((q, i) => q.min ? `<i style="width:${q.min / t * 100}%;background:var(--${C.ZONES[i][1]})"></i>` : '').join('')}</span></button>`; }).join('')}</div>` : '<p class="dim">Noch keins aufgezeichnet.</p>'}</section>
-      <section><h2>Deine Zonen</h2><dl style="margin:0">${C.ZONES.map((z, i) => `<div><dt><i class="dot" style="background:var(--${z[1]})"></i>${z[0]}</dt><dd>${i ? `ab ${Z.lo[i]}` : `unter ${Z.lo[1]}`}</dd></div>`).join('')}</dl><p class="small dim" style="margin-top:14px">Berechnet aus deinem Ruhepuls von ${nf(Z.rhr)} und einem geschätzten Maximalpuls von ${Z.max}${S.goals.age ? '' : ' (angenommen: 30 Jahre)'}. Dein echter Maximalpuls kann um 10 Schläge oder mehr abweichen.</p></section>`;
+      <section><h2>Bisherige Trainings</h2>${S.work.length ? works(40) : '<p class="dim">Noch keins. Trainings, die Google Health erkennt, erscheinen hier von selbst.</p>'}</section>
+      <section><h2>Deine Zonen</h2><dl style="margin:0">${C.ZONES.map((z, i) => `<div><dt><i class="dot" style="background:var(--${z[1]})"></i>${z[0]}</dt><dd>${i ? `ab ${Z.lo[i]}` : `unter ${Z.lo[1]}`}</dd></div>`).join('')}</dl><p class="small dim" style="margin-top:14px">${Z.google ? `Deine persönlichen Grenzen aus Google Health, Ruhepuls ${nf(Z.rhr)}, Maximalpuls etwa ${Z.max}.` : `Berechnet aus deinem Ruhepuls von ${nf(Z.rhr)} und einem geschätzten Maximalpuls von ${Z.max}${S.goals.age ? '' : ' (angenommen: 30 Jahre)'}. Dein echter Maximalpuls kann um 10 Schläge oder mehr abweichen.`}</p></section>`;
   }
   function paintTrain() {
     const b = $('#gear'), h = $('#stand'); if (act && tab !== 'training') { h.innerHTML = `<button data-go="training" class="run">Training ${mmss(now() - act.s)}</button>`; } if (!act || tab !== 'training' || !$('#tT') || !b) return;
@@ -288,9 +346,9 @@
   }
   /* Lücken in Trainings mit den Werten füllen, die das Band später an Google gibt */
   async function fillWork() {
-    const L = S.work.filter(w => !w.full && now() - w.s < 13 * C.DAY).slice(-5); if (S.demo || PREVIEW || !X.token()) return; let ch = false;
+    const L = S.work.filter(w => !w.full && (w.src === 'google' || now() - w.s < 13 * C.DAY)).slice(-5); if (S.demo || PREVIEW || !X.token()) return; let ch = false;
     for (const w of L) try { const n = w.pts.length; w.pts = C.fillPts(w.pts, await X.span(w.s, w.e), w.s, w.e); if (w.pts.length > n) ch = true; if (C.workout(S, w).cover >= 0.9 || now() - w.e > C.DAY) { w.full = true; ch = true; } } catch { /* nächstes Mal */ }
-    if (ch) { save(); if (tab === 'training' && !act && tipEl.hidden && !/INPUT/.test(document.activeElement.tagName)) render(); }
+    if (ch) { save(); if ((tab === 'training' || tab === 'bewegung') && !act && tipEl.hidden && !/INPUT/.test(document.activeElement.tagName)) render(); }
   }
 
   /* ---------- Puls ---------- */
@@ -351,7 +409,7 @@
 
   /* ---------- Rahmen ---------- */
   const TABS = [['nacht', 'Schlaf', '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.500 10.500z"/>', vNight], ['puls', 'Puls', '<path d="M12 20C5.500 15 3 12 3 8.500A4.700 4.700 0 0 1 12 6.500 4.700 4.700 0 0 1 21 8.500C21 12 18.500 15 12 20z"/>', vPulse], ['checkin', 'Check-in', '<path d="M4 5h16v11H11l-4 4v-4H4zM8.500 10.500l2.200 2.200L15.500 8"/>', vCheck], ['verlauf', 'Verlauf', '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', vTrend], ['bewegung', 'Bewegung', '<path d="M4 16.500V9l3.500 2L11 8l2 4 6.500 2.200a1.500 1.500 0 0 1 1 1.400v.900z M4 19.500h16.500"/>', vMove], ['koerper', 'Körper', '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.500 10a5 5 0 0 1 7 0M12 11l1.500-2.500"/>', vBody], ['verbinden', 'Verbinden', '<path d="M10 14a4 4 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', vConnect], ['training', 'Training', '', vTrain]];
-  let tab = 'nacht', todo = []; const after = f => todo.push(f);
+  let tab = 'nacht', metY = 0, todo = []; const after = f => todo.push(f);
   $('#tabs').innerHTML = TABS.slice(0, 6).map(t => `<button data-go="${t[0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${t[2]}</svg>${t[1]}</button>`).join('');
   function render(top) {
     charts.forEach((_, e) => ro.unobserve(e)); charts.clear(); untip(); todo = [];
@@ -359,7 +417,7 @@
     document.querySelectorAll('#tabs button, #gear').forEach(b => b.dataset.go === (tab === 'training' ? 'bewegung' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (top) { scrollTo(0, 0); view.classList.remove('neu'); void view.offsetWidth; view.classList.add('neu'); }
   }
   function head() { const b = $('#sync'); b.hidden = S.demo; b.disabled = busy; b.classList.toggle('on', busy); $('#stand').textContent = S.demo || !S.last ? '' : busy ? 'Lädt …' : C.dkey(S.last) === today() ? lt(S.last) : short(C.dkey(S.last)); if (act) paintTrain(); }
-  const go = t => { tab = t; ck = null; sel = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); if (t === 'puls') autoLive(); };
+  const go = t => { tab = t; ck = null; sel = null; met = null; if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t); render(true); if (t === 'puls') autoLive(); };
   function real() { if (S.demo) { const g = S.goals; S = C.empty(); S.goals = { ...g, kg: null, cm: null, age: null }; mergeOwn(); idx = undefined; } }   // Beispiel nie mit echten Daten mischen
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
@@ -375,7 +433,7 @@
     busy = true; head(); if (!quiet && tab === 'verbinden') render();
     if (!await renew(id)) { busy = false; if (quiet) return head(); if (!navigator.onLine) { render(); return toast('Du bist offline.'); } if (X.nat && !X.mail() && !store.get(KEY + '-gefragt')) { store.set(KEY + '-gefragt', '1'); go('verbinden'); const m = $('#gmail'); m.scrollIntoView({ block: 'center' }); m.focus(); return toast('Trag einmal deine Google-Adresse ein, dann fragt Google nicht mehr nach dem Konto.'); } let ok = false; try { ok = await X.login(id); } catch (x) { toast(x.message); } if (ok) return sync(); render(); return; }
     try {
-      const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total;
+      const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total; sleepErr = (r.failed.find(f => f.name === 'Schlaf') || {}).msg || null;
       if (none && quiet) { /* später noch einmal */ }
       else if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
       else {
@@ -389,7 +447,7 @@
   let beatBusy = false;
   async function beat() {
     paintNow(); const id = store.get(KEY + '-client'); if (PREVIEW || S.demo || !id || busy || beatBusy || document.visibilityState !== 'visible' || !navigator.onLine) return;
-    if (!S.last || now() - S.last > 15 * C.MIN) return sync(true);
+    if (!S.last || now() - S.last > (lack() ? 5 : 15) * C.MIN) return sync(true);   // fehlt die letzte Nacht, öfter nachsehen
     beatBusy = true;
     try { if (await renew(id)) { const r = await X.live(), was = JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps]); cur = r.hr; C.merge(S, { days: r.days }); save(); fillWork(); if (was !== JSON.stringify([cur[cur.length - 1], (S.days[today()] || {}).steps])) { if (tab === 'bewegung' && calm()) render(); else paintNow(); } } } catch { /* nächste Minute wieder */ } finally { beatBusy = false; }
   }
@@ -424,10 +482,11 @@
       const m = t => { const q = $('#scaleMsg'); if (q) q.textContent = t; }; if (!X.bt()) return m(PREVIEW ? 'In der Vorschau geht Bluetooth nicht.' : 'Dieser Browser kann kein Bluetooth. Nimm Chrome auf Android.');
       try { m('Waage auswählen …'); await X.scale(r => { m(`${nf(r.kg, 2)} kg ${r.stable ? '' : 'wird gemessen …'}`); if (r.stable) addW(r.kg, null, 'ble'); }, m); } catch (x) { m(x.name === 'NotFoundError' ? 'Keine Waage ausgewählt.' : 'Verbindung nicht möglich: ' + x.message); } return;
     }
-    if (d.kind) { kind = d.kind; return render(); } if ('work' in d) { sel = d.work || null; return render(true); }
+    if (d.kind) { kind = d.kind; return render(); } if ('work' in d) { sel = d.work || null; if (tab !== 'training') { const k = sel; go('training'); sel = k; } return render(true); }
+    if ('met' in d) { const y = met ? 0 : scrollY; met = d.met || null; moff = 0; if (met) { metY = y; mr = 7; } render(true); if (!met) scrollTo(0, metY); return; } if (d.mr) { mr = +d.mr; moff = 0; return render(); } if (d.mo) { moff = Math.max(0, moff + +d.mo); return render(); }
     if (b.id === 'wGo') { const a = $('#gAge') && $('#gAge').value.trim(); if (a) { const v = +a; if (!(v >= 10 && v <= 100)) return toast('Bitte ein Alter zwischen 10 und 100 eingeben.'); real(); S.goals.age = Math.round(v); } real(); save(); act = { type: kind, s: now(), pts: [] }; keepAct(); X.awake(true); render(true); if (!stopLive && X.bt() && !PREVIEW) startLive(); else beat(); return; }
     if (b.id === 'wEnd') { if (b.dataset.sure) return endTrain(); b.dataset.sure = 1; b.textContent = 'Wirklich beenden?'; return setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Training beenden'; } }, 4000); }
-    if (b.id === 'wDel') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Wirklich löschen?'; return; } S.work = S.work.filter(w => w.id !== sel); sel = null; save(); render(true); return toast('Training gelöscht'); }
+    if (b.id === 'wDel') { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Wirklich löschen?'; return; } if (/^g\d+$/.test(sel)) S.hide = [...S.hide, sel].slice(-200); S.work = S.work.filter(w => w.id !== sel); sel = null; save(); render(true); return toast('Training gelöscht'); }
     if (b.id === 'liveBtn') {
       if (stopLive) { const f = stopLive; stopLive = null; store.set(AUTO, ''); f(); return render(); } return startLive(); }
     if (b.id === 'copyUri' || b.id === 'copyScopes') { const uri = b.id === 'copyUri'; try { await navigator.clipboard.writeText(uri ? X.redirect() : X.SCOPES.join(', ')); toast(uri ? 'Adresse kopiert' : 'Rechte kopiert'); } catch { toast('Kopieren nicht erlaubt. Bitte markieren und kopieren.'); } return; }
@@ -456,7 +515,7 @@
   });
   addEventListener('scroll', untip, { passive: true });
   if (act) { if (S.demo) act = null; else X.awake(true); }
-  window.somnaBack = () => { if (ck) { stepCk(-1); return true; } if (tab === 'training' && (sel || !act)) { if (sel) { sel = null; render(true); } else go('bewegung'); return true; } if (tab === 'nacht') return false; go('nacht'); return true; };   // Zurück-Taste der Android-App
+  window.somnaBack = () => { if (tab === 'verlauf' && met) { met = null; render(true); scrollTo(0, metY); return true; } if (ck) { stepCk(-1); return true; } if (tab === 'training' && (sel || !act)) { if (sel) { sel = null; render(true); } else go('bewegung'); return true; } if (tab === 'nacht') return false; go('nacht'); return true; };   // Zurück-Taste der Android-App
   const got = X.takeChrome();
   if (got) { try { const c = C.clean({ nights: [], ...got }), was = S.demo ? null : S; if (typeof got.client === 'string' && /^[\w-]+\.apps\.googleusercontent\.com$/.test(got.client)) store.set(KEY + '-client', got.client);
     if (!was) { S = c; S.demo = false; } else { S.ans = { ...c.ans, ...was.ans }; S.notes = { ...c.notes, ...was.notes }; C.merge(S, { weight: c.weight }); } save(); tab = 'verbinden'; report = { title: 'Einträge übernommen', lines: ['Tippe jetzt auf „Mit Google verbinden“, dann lädt die App deine Nächte.'] }; } catch { report = { err: true, title: 'Übernahme fehlgeschlagen', lines: ['Bitte noch einmal versuchen.'] }; tab = 'verbinden'; } }
