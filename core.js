@@ -317,6 +317,13 @@
     // Dieselbe Nacht kann aus zwei Quellen kommen: die mit Phasen bzw. die längere behalten
     L.sort((x, y) => (hasStages(y) - hasStages(x)) || (y.asleep - x.asleep));
     const keep = []; L.forEach(n => { if (!keep.some(k => n.s < k.e && k.s < n.e)) keep.push(n); });
+    // Nachts länger wach: Google teilt den Schlaf dann in Abschnitte. Mit höchstens zwei Stunden dazwischen ist es eine Nacht.
+    keep.sort((x, y) => x.s - y.s);
+    for (let i = 1; i < keep.length; i++) {
+      const a = keep[i - 1], b = keep[i], gap = (b.s - a.e) / MIN, at = (b.s - a.s) / MIN; if (gap > 120 || (a.d !== b.d && a.s % DAY < 21 * 60 * MIN) || a.asleep + b.asleep < 180) continue;
+      const ra = a.ra || b.ra ? { ra: [...(a.ra || []), ...(b.ra || []).map(r => [Math.round((r[0] + at) * 10) / 10, r[1]])] } : {};
+      keep.splice(i - 1, 2, { d: b.d, s: a.s, e: b.e, asleep: a.asleep + b.asleep, awake: a.awake + b.awake + gap, lat: a.lat, st: a.st.length || b.st.length ? [...a.st, ...(gap > 0 ? [['W', (a.e - a.s) / MIN, gap]] : []), ...b.st.map(x => [x[0], x[1] + at, x[2]])] : [], ...ra, classic: a.classic && b.classic, main: a.main || b.main, nap: false }); i--;
+    }
     const by = {}; keep.forEach(n => (by[n.d] = by[n.d] || []).push(n));
     Object.values(by).forEach(a => { const m = a.find(x => x.main && !x.nap) || [...a].sort((x, y) => y.asleep - x.asleep)[0]; a.forEach(x => { x.nap = x !== m || (x.asleep < 180 && x.nap); delete x.main; }); });
     return keep.sort((x, y) => x.s - y.s);

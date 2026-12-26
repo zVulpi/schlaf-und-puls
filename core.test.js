@@ -140,6 +140,11 @@ test('Muster zählt Zwischenstufen und Essensabstand', () => {
   const L = C.patterns(S).list; const e = L.find(x => /3 Stunden/.test(x.name)), s = L.find(x => x.name === 'Stressiger Tag'); A.equal(e.a, 8); A.equal(e.b, 8); A.ok(e.sc < 0); A.equal(s.a, 8);
   A.match(C.findings(S, S.nights[15]).map(f => f.title).join(), /kurz vor dem Schlafen gegessen/);
 });
+test('Unterbrochene Nacht zählt als eine', () => {
+  const p = (a, z, m, nap, st) => ({ sleep: { interval: { startTime: a, endTime: z, endUtcOffset: '3600s' }, type: 'STAGES', metadata: { nap, mainSleep: !nap }, summary: { minutesAsleep: String(m), minutesAwake: '5' }, stages: st } });
+  const a = p('2026-12-25T23:30:00Z', '2026-12-26T05:20:00Z', 344, false, [{ type: 'DEEP', startTime: '2026-12-25T23:30:00Z', endTime: '2026-12-26T00:57:00Z' }]), b = p('2026-12-26T06:20:00Z', '2026-12-26T09:00:00Z', 159, true, [{ type: 'REM', startTime: '2026-12-26T06:30:00Z', endTime: '2026-12-26T07:00:00Z' }]), c = p('2026-12-26T13:00:00Z', '2026-12-26T14:00:00Z', 55, true, []);
+  const L = C.fromSleep([c, b, a]); A.equal(L.length, 2); const n = L[0]; A.equal(n.asleep, 503); A.equal(n.nap, false); A.equal(L[1].nap, true); A.equal((n.e - n.s) / C.MIN, 570); A.equal(n.awake, 70); A.deepEqual(n.st, [['D', 0, 87], ['W', 350, 60], ['R', 420, 30]]); A.ok(C.score({ ...C.empty(), nights: [n] }, n).total > 0);
+});
 test('Werte für Glas', () => {
   const now = C.toLocal(Date.now()), T = C.dkey(now), S = C.empty(); A.deepEqual(C.forGlas(C.demo(now), [], now), {}); A.deepEqual(C.forGlas(S, [], now), {});
   S.nights = [night(C.addDays(T, -1), 50, 476)]; A.equal(C.forGlas(S, [], now).nacht, undefined); S.nights.push(night(T, 50, 476, 4)); S.days[T] = { rhr: 60 };
