@@ -357,7 +357,7 @@
   function latest() {
     const l = lv[lv.length - 1]; if (stopLive && l && now() - l[0] < 15000) return { v: l[1], live: true };
     const a = cur[cur.length - 1], h = S.hr[S.hr.length - 1], c = [a && { v: a[1], t: a[0] + C.MIN }, h && { v: h[1], t: h[0] + 5 * C.MIN }].filter(Boolean).sort((p, q) => q.t - p.t)[0];
-    return c ? { v: c.v, min: Math.max(0, Math.round((now() - c.t) / C.MIN)) } : null;
+    return c ? { v: c.v, t: c.t, min: Math.max(0, Math.round((now() - c.t) / C.MIN)) } : null;
   }
   const lastRhr = () => { const k = Object.keys(S.days).sort().reverse().find(d => C.num(S.days[d].rhr) !== null); return k ? S.days[k].rhr : null; };
   function nowText(p) {
@@ -386,7 +386,7 @@
       <section><div class="row between"><h2 style="margin:0">Puls im Schlaf</h2>${n ? `<div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
       ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}</div><div id="pn" style="margin-top:20px"></div>${split(['D', 'R', 'L', 'W'].map(q => [PN2[q], q === 'W' ? '#eef4f1' : `var(--${q})`, C.stageMin(n)[q], h.by[q]]))}` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
       ${tr.length > 2 ? '<p class="cap">Mittlerer Nachtpuls der letzten Nächte</p><div id="pt"></div>' : ''}</section>
-      <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
+      <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${k === T ? hrLack() : ''}${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
   }
 
   let need = false;   // Glas hat gemeldet, dass die stille Anmeldung nicht geht
@@ -428,6 +428,12 @@
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
 
+  let hrErr = null;   // letzter Fehler beim Pulsabruf
+  function hrLack() {   // sagt ehrlich, wenn der Puls hinterherhinkt
+    if (S.demo || !S.last || stopLive) return ''; const p = latest(), s = S.sh.filter(q => q[1] > 0).pop(); if (p && p.min < 90) return '';
+    const bis = t => (C.dkey(t) === today() ? '' : long(C.dkey(t)) + ', ') + lt(t), w = hrErr ? `Der letzte Abruf ging schief: ${esc(hrErr)}` : p && s && s[0] > p.t ? `Schritte sind schon bis ${bis(s[0])} da, nur der Puls fehlt noch bei Google.` : 'Öffne Google Health, zieh die Seite nach unten und warte, bis dein Band fertig übertragen hat. Tippe dann hier oben auf Aktualisieren.';
+    return `<div class="box"><b>${p ? `Google liefert den Puls nur bis ${bis(p.t)}` : 'Google liefert gerade keinen Puls'}</b><p class="dim small" style="margin-top:4px">${w}</p></div>`;
+  }
   let noQuiet = false;   // stille Anmeldung hat schon einmal nicht geklappt
   async function renew(id) { if (X.token()) return true; if (noQuiet || !navigator.onLine) return false; const ok = await X.silent(id); if (!ok) noQuiet = true; return ok; }
   const calm = () => ['nacht', 'puls', 'bewegung', 'verlauf'].includes(tab) && tipEl.hidden && document.visibilityState === 'visible';
@@ -439,7 +445,7 @@
     busy = true; head(); if (!quiet && tab === 'verbinden') render();
     if (!await renew(id)) { busy = false; if (quiet) return head(); if (!navigator.onLine) { render(); return toast('Du bist offline.'); } if (X.nat && !X.mail() && !store.get(KEY + '-gefragt')) { store.set(KEY + '-gefragt', '1'); go('verbinden'); const m = $('#gmail'); m.scrollIntoView({ block: 'center' }); m.focus(); return toast('Trag einmal deine Google-Adresse ein, dann fragt Google nicht mehr nach dem Konto.'); } let ok = false; try { ok = await X.login(id); } catch (x) { toast(x.message); } if (ok) return sync(); render(); return; }
     try {
-      const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total; sleepErr = (r.failed.find(f => f.name === 'Schlaf') || {}).msg || null;
+      const first = S.demo || !S.last, r = await X.sync(first ? 90 : 14), none = r.failed.length === r.total; sleepErr = (r.failed.find(f => f.name === 'Schlaf') || {}).msg || null; hrErr = (r.failed.find(f => f.name === 'Pulsverlauf') || {}).msg || null;
       if (none && quiet) { /* später noch einmal */ }
       else if (none) { const f = r.failed[0]; report = { err: true, title: 'Abruf fehlgeschlagen', lines: [f.status === 401 ? 'Die Anmeldung ist abgelaufen. Tippe noch einmal auf den Knopf.' : f.status === 403 ? 'Google verweigert den Zugriff. Prüfe, ob die Google Health API aktiviert ist und alle drei Rechte angehakt waren.' : 'Google war nicht erreichbar oder hat die Anfrage abgelehnt.', f.msg] }; go('verbinden'); }
       else {

@@ -153,3 +153,12 @@ test('Werte für Glas', () => {
   A.equal(o.herz.bpm, 66); A.equal(o.herz.ruhe, 60); A.ok(Math.abs(Date.now() - o.herz.zeit - 28 * C.MIN) < 2000); A.ok(o.herz.kurve.length <= 36 && o.herz.kurve[0] === 70 && o.herz.kurve.at(-1) === 65 && o.herz.kurve.includes(0));
   A.equal(C.forGlas(S, [], now + 5 * 36e5).herz, undefined);
 });
+
+test('Puls aus Einzelwerten und Zusammenführen ohne Verlust', () => {
+  const t0 = Date.parse('2026-12-29T08:00:00Z'), p = (m, v) => ({ heartRate: { beatsPerMinute: String(v), sampleTime: { physicalTime: new Date(t0 + m * 60000).toISOString() } } }), l = C.toLocal(t0);
+  const r = C.fromHrRaw([p(6, 90), p(0, 60), p(4, 70), { heartRate: {} }, {}], 300000);
+  A.deepEqual(r, [[l, 65, 60, 70], [l + 300000, 90, 90, 90]]);
+  const S = C.empty(); S.hr = [[l - 600000, 50], [l, 1], [l + 900000, 77]];
+  C.merge(S, { hr: r }); A.deepEqual(S.hr.map(q => q[1]), [50, 65, 90, 77]);
+  C.merge(S, { hr: [] }); A.equal(S.hr.length, 4);
+});

@@ -346,6 +346,13 @@
   function fromDaily(type, points, days) { const [f, g] = DAILY[type]; (points || []).forEach(p => p[f] && putDay(days, dateKey(p[f].date), g(p[f]))); }
   function fromRoll(type, points, days) { const [f, g] = ROLL[type]; (points || []).forEach(p => p[f] && putDay(days, dateKey(p.civilStartTime && p.civilStartTime.date), g(p[f]))); }
   const fromHr = pts => (pts || []).filter(p => p.heartRate && num(p.heartRate.beatsPerMinuteAvg)).map(p => [toLocal(Date.parse(p.startTime)), Math.round(p.heartRate.beatsPerMinuteAvg), num(p.heartRate.beatsPerMinuteMin), num(p.heartRate.beatsPerMinuteMax)]).sort((a, b) => a[0] - b[0]);
+  function fromHrRaw(pts, win) {   // Einzelwerte zu Abschnitten von win Millisekunden, gleiche Form wie fromHr
+    const m = new Map(); (pts || []).forEach(p => {
+      const h = p.heartRate, v = h && num(h.beatsPerMinute), t = h && h.sampleTime ? Date.parse(h.sampleTime.physicalTime) : NaN; if (!v || !(t > 0)) return;
+      const k = Math.floor(toLocal(t) / win) * win, b = m.get(k); if (b) { b[0] += v; b[1]++; b[2] = Math.min(b[2], v); b[3] = Math.max(b[3], v); } else m.set(k, [v, 1, v, v]);
+    });
+    return [...m].map(([k, b]) => [k, Math.round(b[0] / b[1]), b[2], b[3]]).sort((a, b) => a[0] - b[0]);
+  }
   const fromStepsH = pts => (pts || []).filter(p => p.steps).map(p => [toLocal(Date.parse(p.startTime)), num(p.steps.countSum) || 0]).sort((a, b) => a[0] - b[0]);
   function fromWeight(w, f) {
     const fat = (f || []).filter(p => p.bodyFat).map(p => ({ t: Date.parse(p.bodyFat.sampleTime.physicalTime), v: num(p.bodyFat.percentage) }));
@@ -452,7 +459,7 @@
     if (x.nights) { const lo = x.nights.length ? x.nights[0].s : Infinity; S.nights = [...S.nights.filter(n => n.e <= lo), ...x.nights].sort((a, b) => a.s - b.s); }
     Object.keys(x.days || {}).forEach(k => putDay(S.days, k, x.days[k]));
     if (x.work) mergeWork(S, x.work, x.from); if (x.zones) { const k = Object.keys(S.days).filter(d => num(S.days[d].rhr) !== null).sort().slice(-7); S.zones = { lo: x.zones, rhr: Math.round(k.length ? med(k.map(d => S.days[d].rhr)) : 60) }; }
-    if (x.hr) S.hr = x.hr; if (x.sh) S.sh = x.sh;
+    if (x.hr && x.hr.length) { const a = x.hr[0][0], z = x.hr[x.hr.length - 1][0]; S.hr = [...S.hr.filter(p => p[0] < a || p[0] > z), ...x.hr].sort((p, q) => p[0] - q[0]).filter(p => p[0] > z - 14 * DAY); } if (x.sh) S.sh = x.sh;
     if (x.weight) x.weight.forEach(w => {
       if (S.weight.some(o => o.id === w.id)) return;
       S.weight = S.weight.filter(o => !(o.src !== 'google' && Math.abs(o.t - w.t) < 10 * MIN && Math.abs(o.kg - w.kg) < 0.3)); S.weight.push(w);
@@ -528,6 +535,6 @@
     return S;
   }
 
-  const api = { forGlas, MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { forGlas, MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHrRaw, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
