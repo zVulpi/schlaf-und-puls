@@ -386,7 +386,7 @@
       <section><div class="row between"><h2 style="margin:0">Puls im Schlaf</h2>${n ? `<div class="pager"><button data-n="-1" aria-label="Nacht davor" ${idx ? '' : 'disabled'}>‹</button><span>${long(n.d)}</span><button data-n="1" aria-label="Nächste Nacht" ${idx < N.length - 1 ? '' : 'disabled'}>›</button></div>` : ''}</div>
       ${h ? `<p style="margin:14px 0 18px">${h.text.join(' ')}</p><div class="facts">${fact(nf(h.avg) + ' <small>/Min</small>', 'Im Schnitt', h.usual ? `sonst ${nf(h.usual)}` : '')}${fact(nf(h.low) + ' <small>/Min</small>', 'Tiefster Wert')}</div><div id="pn" style="margin-top:20px"></div>${split(['D', 'R', 'L', 'W'].map(q => [PN2[q], q === 'W' ? '#eef4f1' : `var(--${q})`, C.stageMin(n)[q], h.by[q]]))}` : '<p class="dim" style="margin-top:14px">Für diese Nacht ist kein Pulsverlauf da. Google liefert ihn nur für die letzten 14 Tage.</p>'}
       ${tr.length > 2 ? '<p class="cap">Mittlerer Nachtpuls der letzten Nächte</p><div id="pt"></div>' : ''}</section>
-      <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${k >= C.addDays(T, -1) ? hrLack() : ''}${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}</section>`;
+      <section><div class="row between"><h2 style="margin:0">Puls am Tag</h2><div class="pager"><button data-d="-1" aria-label="Tag davor">‹</button><span>${k === T ? 'Heute' : long(k)}</span><button data-d="1" aria-label="Nächster Tag" ${k >= T ? 'disabled' : ''}>›</button></div></div>${k >= C.addDays(T, -1) ? hrLack() : ''}${hr.length ? `<div class="facts" style="margin:16px 0 12px">${D.rhr ? fact(nf(D.rhr) + ' <small>/Min</small>', 'Ruhepuls') : ''}${fact(nf(C.avg(hr.map(q => q[1]))) + ' <small>/Min</small>', 'Im Schnitt')}${fact(nf(hi[3] ?? hi[1]) + ' <small>/Min</small>', 'Höchster Wert', 'um ' + lt(hi[0]))}</div><div id="mhr"></div>` : '<p class="dim" style="margin-top:14px">Für diesen Tag ist kein Pulsverlauf da.</p>'}${hrLine()}</section>`;
   }
 
   let need = false;   // Glas hat gemeldet, dass die stille Anmeldung nicht geht
@@ -428,12 +428,16 @@
   const addW = (kg, fat, src) => { real(); S.weight.push({ id: src[0] + Date.now(), t: now(), kg, fat, src }); S.weight.sort((a, b) => a.t - b.t); save(); render(); toast(`${nf(kg, 1)} kg gespeichert`); };
   const dec = s => C.num(String(s).trim().replace(',', '.'));
 
+  const VER = 17;   // gleich der Nummer in sw.js
+  function hrLine() {   // immer sichtbar, damit klar ist, welche Version läuft und was Google geliefert hat
+    if (S.demo) return ''; const e = S.hr[S.hr.length - 1], i = hrInfo; return `<p class="dim small" id="tech" style="margin-top:14px">Version ${VER}. Puls gespeichert bis ${e ? `${short(C.dkey(e[0]))} ${lt(e[0] + 5 * C.MIN)}` : 'noch nie'}. ${i ? `Letzter Abruf: Zusammenfassung ${nf(i.zusammen)}, einzeln ${nf(i.einzeln)}, abgeglichen ${nf(i.abgeglichen)}.` : 'Seit dem Öffnen noch kein Pulsabruf.'}${hrErr ? ` Fehler: ${esc(hrErr)}` : ''}</p>`;
+  }
   let hrErr = null, hrInfo = null;   // letzter Pulsabruf: Fehler und was Google geliefert hat
   function hrLack() {   // sagt ehrlich, wo gestern oder heute Puls fehlt
     if (S.demo || !S.last) return ''; const n = now(), a0 = C.dms(C.addDays(today(), -1)), all = C.joinHr(S.hr, cur), a = Math.max(a0, all.length ? all[0][0] : a0);
     const g = C.hrGaps(all, a, n, 90 * C.MIN).filter(q => q[1] === n || q[1] - q[0] >= 3 * 60 * C.MIN).sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!g) return '';
     const bis = t => (C.dkey(t) === today() ? 'heute ' : 'gestern ') + lt(t), st = S.sh.filter(q => q[0] >= g[0] && q[0] < g[1]).reduce((s, q) => s + q[1], 0), i = hrInfo;
-    return `<div class="box" id="lack"><b>Puls fehlt: ${bis(g[0])} bis ${g[1] === n ? 'jetzt' : bis(g[1])}</b><p class="small" style="margin-top:4px">${hrErr ? `Der letzte Abruf ging schief: ${esc(hrErr)}` : !i ? 'Tippe oben auf Aktualisieren, dann sucht Somna noch einmal danach.' : `Google gibt Somna für diese Zeit keinen Puls heraus.${st ? ` Schritte sind für diese Zeit da (${nf(st)}), nur der Puls fehlt.` : ' Auch Schritte fehlen für diese Zeit. Öffne Google Health, zieh die Seite nach unten und aktualisiere danach Somna.'}`}</p>${i ? `<p class="dim small" style="margin-top:6px">Technik: Zusammenfassung ${nf(i.zusammen)}${i.bis ? ` bis ${bis(i.bis)}` : ''}, einzeln ${nf(i.einzeln)}, abgeglichen ${nf(i.abgeglichen)}</p>` : ''}</div>`;
+    return `<div class="box" id="lack"><b>Puls fehlt: ${bis(g[0])} bis ${g[1] === n ? 'jetzt' : bis(g[1])}</b><p class="small" style="margin-top:4px">${hrErr ? `Der letzte Abruf ging schief: ${esc(hrErr)}` : !i ? 'Tippe oben auf Aktualisieren, dann sucht Somna noch einmal danach.' : `Google gibt Somna für diese Zeit keinen Puls heraus.${st ? ` Schritte sind für diese Zeit da (${nf(st)}), nur der Puls fehlt.` : ' Auch Schritte fehlen für diese Zeit. Öffne Google Health, zieh die Seite nach unten und aktualisiere danach Somna.'}`}</p></div>`;
   }
   let noQuiet = false;   // stille Anmeldung hat schon einmal nicht geklappt
   async function renew(id) { if (X.token()) return true; if (noQuiet || !navigator.onLine) return false; const ok = await X.silent(id); if (!ok) noQuiet = true; return ok; }
@@ -542,5 +546,5 @@
   addEventListener('hashchange', () => { if (fromHash()) render(true); }); if (!ret) fromHash(); render(); if (need) { const a = $('#auto'); if (a) a.scrollIntoView({ block: 'center' }); }
   if (!PREVIEW && (ret ? ret.ok : !S.demo)) sync(!ret).then(() => beat()).then(() => { if (ret && ret.missing) toast('Nicht alle Rechte waren angehakt. Es fehlen darum Daten.'); });
   autoLive(); tellGlas();
-  if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 })();

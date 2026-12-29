@@ -163,3 +163,7 @@ test('Puls aus Einzelwerten und Zusammenführen ohne Verlust', () => {
   A.deepEqual(C.hrGaps(S.hr, l - 600000, l + 3000000, 300000), [[l - 300000, l], [l + 600000, l + 900000], [l + 1200000, l + 3000000]]);
   C.merge(S, { hr: [] }); A.equal(S.hr.length, 4);
 });
+
+test('Versionsnummer in app.js und sw.js gleich', () => {
+  const r = f => require('node:fs').readFileSync(__dirname + '/' + f, 'utf8'); A.equal(r('app.js').match(/VER = (\d+)/)[1], r('sw.js').match(/schlaf-(\d+)'/)[1]);
+});
