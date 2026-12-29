@@ -160,5 +160,6 @@ test('Puls aus Einzelwerten und Zusammenführen ohne Verlust', () => {
   A.deepEqual(r, [[l, 65, 60, 70], [l + 300000, 90, 90, 90]]);
   const S = C.empty(); S.hr = [[l - 600000, 50], [l, 1], [l + 900000, 77]];
   C.merge(S, { hr: r }); A.deepEqual(S.hr.map(q => q[1]), [50, 65, 90, 77]);
+  A.deepEqual(C.hrGaps(S.hr, l - 600000, l + 3000000, 300000), [[l - 300000, l], [l + 600000, l + 900000], [l + 1200000, l + 3000000]]);
   C.merge(S, { hr: [] }); A.equal(S.hr.length, 4);
 });

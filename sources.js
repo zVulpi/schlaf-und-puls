@@ -76,25 +76,27 @@
 
   /* Puls: Google fasst ihn zusammen (rollUp). Fehlen dort die letzten Stunden, holen wir die Einzelwerte und fassen selbst zusammen. */
   const hrRoll = (start, end, win) => pages('rollupDataPoints', t => call('heart-rate/dataPoints:rollUp', { range: { startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() }, windowSize: win, pageSize: 10000, ...(t ? { pageToken: t } : {}) })).then(C.fromHr);
-  const hrRaw = (start, win) => list('heart-rate', `heart_rate.sample_time.physical_time >= "${new Date(start).toISOString()}"`, 10000).then(p => C.fromHrRaw(p, win));
-  async function hrTop(start, end, ms, late) {   // late: so alt darf der neueste Wert sein, bevor wir nachsehen
-    let a = [], err = null; try { a = await hrRoll(start, end, ms / 1000 + 's'); } catch (e) { err = e; if (e.status === 401 || e.status === 429) throw e; }
-    const o = C.toLocal(end) - end, last = a.length ? a[a.length - 1][0] + ms : 0; if (last && end + o - last < late) return a;
-    try { const b = await hrRaw(Math.max(start, last - o, end - C.DAY), ms); return a.concat(b.filter(p => p[0] >= last)); } catch (e) { if (err) throw err; a.err = e; return a; }
-  }
-  async function hrAll(x) {
-    const end = Date.now(), day = n => { const d = new Date(end); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return +d; };
-    const [a, b] = await Promise.allSettled([hrTop(day(1), end, 5 * C.MIN, 45 * C.MIN), hrRoll(day(12), day(1), '300s')]);
-    const hr = [b, a].flatMap(r => r.status === 'fulfilled' ? r.value : []); if (hr.length) x.hr = hr;
-    const bad = [a, b].find(r => r.status === 'rejected'); if (bad) throw bad.reason; if (a.value.err) throw a.value.err;   // Daten sind schon übernommen, der Fehler wird nur gemeldet
+  const hrRaw = async (start, end, win, info = {}) => {   // erst alle Quellen einzeln, dann die von Google abgeglichene Reihe
+    const f = `heart_rate.sample_time.physical_time >= "${new Date(start).toISOString()}" AND heart_rate.sample_time.physical_time < "${new Date(end).toISOString()}"`; let err = null;
+    for (const [k, op] of [['einzeln', ''], ['abgeglichen', ':reconcile']]) try { const p = await list('heart-rate', f, 10000, op); info[k] = (info[k] || 0) + p.length; const r = C.fromHrRaw(p, win); if (r.length) return r; } catch (e) { err = e; if (e.status === 401 || e.status === 429) throw e; }
+    if (err) throw err; return [];
+  };
+  /* have: schon gespeicherte Werte. Sucht in gestern und heute alle Lücken und füllt sie, auch solche mitten am Tag. */
+  async function hrAll(x, have) {
+    const end = Date.now(), o = C.toLocal(end) - end, day = n => { const d = new Date(end); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return +d; }, w = 5 * C.MIN, info = x.hrInfo = { zusammen: 0, einzeln: 0, abgeglichen: 0 };
+    const [a, b] = await Promise.allSettled([hrRoll(day(1), end, '300s'), hrRoll(day(12), day(1), '300s')]); let bad = [a, b].find(r => r.status === 'rejected'), hr = [b, a].flatMap(r => r.status === 'fulfilled' ? r.value : []);
+    if (a.status === 'fulfilled') { info.zusammen = a.value.length; info.bis = a.value.length ? a.value[a.value.length - 1][0] + w : null; }
+    if (bad && [401, 429].includes(bad.reason.status)) { if (hr.length) x.hr = hr; throw bad.reason; }
+    for (const [s, e] of C.hrGaps(C.joinHr(have || [], hr), day(1) + o, end + o, 30 * C.MIN).slice(-12)) try { hr = C.joinHr(hr, (await hrRaw(s - o, e - o, w, info)).filter(p => p[0] >= s && p[0] < e)); } catch (z) { bad = bad || { reason: z }; break; }
+    if (hr.length) x.hr = hr; if (bad) throw bad.reason;   // Daten sind schon übernommen, der Fehler wird nur gemeldet
   }
   let rawAt = 0;
 
   /* Nur das Neueste: Puls je Minute der letzten drei Stunden und die Schritte von heute */
   async function live() {
-    const end = new Date(), today = C.dkey(C.toLocal(+end)), days = {};
+    const end = new Date(), z = +end, st = z - 3 * 3600000, today = C.dkey(C.toLocal(+end)), days = {};
     const raw = +end - rawAt > 5 * C.MIN; if (raw) rawAt = +end;   // Einzelwerte sind viele, darum höchstens alle fünf Minuten
-    const [hr] = await Promise.all([hrTop(end - 3 * 3600000, +end, C.MIN, raw ? 30 * C.MIN : Infinity), daily('steps', today, C.addDays(today, 1), 90).then(p => C.fromRoll('steps', p, days)).catch(() => {})]);
+    const [hr] = await Promise.all([(async () => { const a = await hrRoll(st, z, '60s'), o = C.toLocal(z) - z, l = a.length ? a[a.length - 1][0] + C.MIN : st + o; if (!raw || z + o - l < 30 * C.MIN) return a; try { return a.concat((await hrRaw(l - o, z, C.MIN)).filter(p => p[0] >= l)); } catch { return a; } })(), daily('steps', today, C.addDays(today, 1), 90).then(p => C.fromRoll('steps', p, days)).catch(() => {})]);
     return { hr, days };
   }
 
@@ -104,12 +106,12 @@
   let lock = null; async function awake(want) { if (nat) return tell('wach', { on: want }); try { if (want && !lock) { lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => { lock = null; }; } else if (!want && lock) await lock.release(); } catch { /* nicht erlaubt */ } }
 
   /* Holt alles. Fällt ein Datentyp aus, kommen die übrigen trotzdem an. */
-  async function sync(days) {
+  async function sync(days, have) {
     const today = C.dkey(C.toLocal(Date.now())), from = C.addDays(today, 1 - days), to = C.addDays(today, 1), two = C.addDays(today, -13), f2 = from > two ? from : two;
     const x = { days: {} }, snake = t => t.replace(/-/g, '_');
     const jobs = [
       ['Schlaf', () => list('sleep', `sleep.interval.civil_end_time >= "${from}"`, 25, ':reconcile').then(p => { x.nights = C.fromSleep(p); })],
-      ['Pulsverlauf', () => hrAll(x)],
+      ['Pulsverlauf', () => hrAll(x, have)],
       ['Schritte pro Stunde', () => roll('steps', 8, '3600s').then(p => { x.sh = C.fromStepsH(p); })],
       ['Schritte', () => daily('steps', from, to, 90).then(p => C.fromRoll('steps', p, x.days))],
       ['Strecke', () => daily('distance', from, to, 90).then(p => C.fromRoll('distance', p, x.days))],

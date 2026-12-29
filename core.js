@@ -346,6 +346,10 @@
   function fromDaily(type, points, days) { const [f, g] = DAILY[type]; (points || []).forEach(p => p[f] && putDay(days, dateKey(p[f].date), g(p[f]))); }
   function fromRoll(type, points, days) { const [f, g] = ROLL[type]; (points || []).forEach(p => p[f] && putDay(days, dateKey(p.civilStartTime && p.civilStartTime.date), g(p[f]))); }
   const fromHr = pts => (pts || []).filter(p => p.heartRate && num(p.heartRate.beatsPerMinuteAvg)).map(p => [toLocal(Date.parse(p.startTime)), Math.round(p.heartRate.beatsPerMinuteAvg), num(p.heartRate.beatsPerMinuteMin), num(p.heartRate.beatsPerMinuteMax)]).sort((a, b) => a[0] - b[0]);
+  const joinHr = (old, neu) => { const s = new Set(neu.map(p => Math.floor(p[0] / 300000))); return [...old.filter(p => !s.has(Math.floor(p[0] / 300000))), ...neu].sort((a, b) => a[0] - b[0]); };
+  function hrGaps(hr, a, z, min) {   // Lücken zwischen a und z, die länger als min sind
+    const o = []; let t = a; for (const p of hr) { if (p[0] < a || p[0] >= z) continue; if (p[0] - t >= min) o.push([t, p[0]]); t = Math.max(t, p[0] + 5 * MIN); } if (z - t >= min) o.push([t, z]); return o;
+  }
   function fromHrRaw(pts, win) {   // Einzelwerte zu Abschnitten von win Millisekunden, gleiche Form wie fromHr
     const m = new Map(); (pts || []).forEach(p => {
       const h = p.heartRate, v = h && num(h.beatsPerMinute), t = h && h.sampleTime ? Date.parse(h.sampleTime.physicalTime) : NaN; if (!v || !(t > 0)) return;
@@ -459,7 +463,7 @@
     if (x.nights) { const lo = x.nights.length ? x.nights[0].s : Infinity; S.nights = [...S.nights.filter(n => n.e <= lo), ...x.nights].sort((a, b) => a.s - b.s); }
     Object.keys(x.days || {}).forEach(k => putDay(S.days, k, x.days[k]));
     if (x.work) mergeWork(S, x.work, x.from); if (x.zones) { const k = Object.keys(S.days).filter(d => num(S.days[d].rhr) !== null).sort().slice(-7); S.zones = { lo: x.zones, rhr: Math.round(k.length ? med(k.map(d => S.days[d].rhr)) : 60) }; }
-    if (x.hr && x.hr.length) { const a = x.hr[0][0], z = x.hr[x.hr.length - 1][0]; S.hr = [...S.hr.filter(p => p[0] < a || p[0] > z), ...x.hr].sort((p, q) => p[0] - q[0]).filter(p => p[0] > z - 14 * DAY); } if (x.sh) S.sh = x.sh;
+    if (x.hr && x.hr.length) { const z = x.hr[x.hr.length - 1][0]; S.hr = joinHr(S.hr, x.hr).filter(p => p[0] > z - 14 * DAY); } if (x.sh) S.sh = x.sh;
     if (x.weight) x.weight.forEach(w => {
       if (S.weight.some(o => o.id === w.id)) return;
       S.weight = S.weight.filter(o => !(o.src !== 'google' && Math.abs(o.t - w.t) < 10 * MIN && Math.abs(o.kg - w.kg) < 0.3)); S.weight.push(w);
@@ -535,6 +539,6 @@
     return S;
   }
 
-  const api = { forGlas, MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHrRaw, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
+  const api = { forGlas, MIN, DAY, QS, ESSH, qVals, qText, late, rhythm, calib, cycles, factors, effText, ask, DAILY, ROLL, clamp, num, sum, avg, med, sd, have, toLocal, dkey, dms, addDays, wday, clock, parseClock, dur, empty, stageMin, hasStages, rel, mid, eff, nightHr, pulseNight, ZONES, WORK, zones, workout, workText, fillPts, score, headline, base, findings, patterns, tonight, fromSleep, fromDaily, fromRoll, fromHrRaw, joinHr, hrGaps, fromHr, fromExercise, mergeWork, fromZones, rest, METRICS, series, judge, azWeek, smooth, fromStepsH, fromWeight, merge, parseScale, clean, demo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
